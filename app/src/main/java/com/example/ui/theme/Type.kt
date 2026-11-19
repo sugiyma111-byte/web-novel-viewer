@@ -2,25 +2,13 @@ package com.example.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.example.R
 
-val ShipporiMinchoFontFamily = FontFamily(
-    Font(R.font.shippori_mincho, FontWeight.Normal),
-    Font(R.font.shippori_mincho, FontWeight.Medium),
-    Font(R.font.shippori_mincho, FontWeight.SemiBold),
-    Font(R.font.shippori_mincho, FontWeight.Bold)
-)
+val ShipporiMinchoFontFamily: FontFamily = FontFamily.Serif
 
-val NotoSansJpFontFamily = FontFamily(
-    Font(R.font.noto_sans_jp, FontWeight.Normal),
-    Font(R.font.noto_sans_jp, FontWeight.Medium),
-    Font(R.font.noto_sans_jp, FontWeight.SemiBold),
-    Font(R.font.noto_sans_jp, FontWeight.Bold)
-)
+val NotoSansJpFontFamily: FontFamily = FontFamily.SansSerif
 
 val ShioriTypography = Typography(
     displaySmall = TextStyle(

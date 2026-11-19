@@ -12,6 +12,9 @@ import com.example.data.network.NovelHttpClient
 import com.example.data.network.NovelUrlParser
 import com.example.data.network.ParsedEpisodeContent
 import com.example.data.network.ParsedWorkToc
+import com.example.data.preferences.AppThemeMode
+import com.example.data.preferences.ReaderFontStyle
+import com.example.data.preferences.ReaderPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,8 +56,10 @@ data class UpdateCheckSummary(
 
 data class BackupRestoreSummary(
     val restoredCount: Int,
-    val skippedExistingCount: Int,
-    val failedCount: Int
+    val updatedCount: Int = 0,
+    val skippedExistingCount: Int = 0,
+    val failedCount: Int = 0,
+    val restoredPreferences: Boolean = false
 )
 
 class NovelRepository(
@@ -365,63 +370,283 @@ class NovelRepository(
         novelDao.resetAllDownloadedCounts()
     }
 
-    suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
+    suspend fun exportBackupJson(
+        preferences: ReaderPreferences? = null,
+        includeDownloadedBodies: Boolean = true
+    ): String = withContext(Dispatchers.IO) {
         val novels = novelDao.getAllNovelsOnce()
-        val array = JSONArray()
+        val novelsArray = JSONArray()
         for (novel in novels) {
+            val episodes = novelDao.getEpisodesForNovelOnce(novel.id)
+            val episodesArray = JSONArray()
+            for (ep in episodes) {
+                val epObj = JSONObject().apply {
+                    put("episodeNumber", ep.episodeNumber)
+                    put("remoteId", ep.remoteId)
+                    put("chapterTitle", ep.chapterTitle)
+                    put("title", ep.title)
+                    put("url", ep.url)
+                    put("publishedAt", ep.publishedAt)
+                    put("isRead", ep.isRead)
+                    put("scrollItemIndex", ep.scrollItemIndex)
+                    put("scrollItemOffset", ep.scrollItemOffset)
+                    if (includeDownloadedBodies && ep.isDownloaded) {
+                        put("isDownloaded", true)
+                        put("downloadedAt", ep.downloadedAt)
+                        put("preface", ep.preface)
+                        put("body", ep.body)
+                        put("afterword", ep.afterword)
+                    } else {
+                        put("isDownloaded", false)
+                    }
+                }
+                episodesArray.put(epObj)
+            }
+
             val obj = JSONObject().apply {
                 put("url", novel.url)
                 put("siteType", novel.siteType)
                 put("siteWorkId", novel.siteWorkId)
                 put("title", novel.title)
                 put("author", novel.author)
+                put("synopsis", novel.synopsis)
                 put("status", novel.status)
                 put("isFavorite", novel.isFavorite)
                 put("lastReadEpisodeNumber", novel.lastReadEpisodeNumber)
+                put("hasNewUpdates", novel.hasNewUpdates)
+                put("isShortStory", novel.isShortStory)
+                put("addedAt", novel.addedAt)
+                put("lastReadAt", novel.lastReadAt)
+                put("lastCheckedAt", novel.lastCheckedAt)
+                put("episodes", episodesArray)
             }
-            array.put(obj)
+            novelsArray.put(obj)
         }
-        JSONObject().apply {
+
+        val root = JSONObject().apply {
             put("app", "ShioriBunko")
-            put("version", 1)
+            put("version", 2)
             put("exportedAt", System.currentTimeMillis())
-            put("novels", array)
-        }.toString(2)
+            put("includesBodies", includeDownloadedBodies)
+            if (preferences != null) {
+                put(
+                    "preferences",
+                    JSONObject().apply {
+                        put("themeMode", preferences.themeMode.id)
+                        put("fontStyle", preferences.fontStyle.id)
+                        put("fontSizeSp", preferences.fontSizeSp.toDouble())
+                        put("lineHeightMultiplier", preferences.lineHeightMultiplier.toDouble())
+                        put("horizontalPaddingDp", preferences.horizontalPaddingDp)
+                        put("showRuby", preferences.showRuby)
+                        put("showPrefaceAfterword", preferences.showPrefaceAfterword)
+                        put("keepScreenOn", preferences.keepScreenOn)
+                    }
+                )
+            }
+            put("novels", novelsArray)
+        }
+        if (includeDownloadedBodies) root.toString() else root.toString(2)
     }
 
-    suspend fun importBackupJson(jsonText: String): BackupRestoreSummary = withContext(Dispatchers.IO) {
+    suspend fun importBackupJson(
+        jsonText: String,
+        onRestorePreferences: (suspend (ReaderPreferences) -> Unit)? = null
+    ): BackupRestoreSummary = withContext(Dispatchers.IO) {
         val root = JSONObject(jsonText)
+        val appName = root.optString("app", "")
+        if (appName.isNotEmpty() && appName != "ShioriBunko") {
+            throw IllegalArgumentException("しおり文庫のバックアップファイルではありません。")
+        }
+        if (!root.has("novels") && !root.has("preferences")) {
+            throw IllegalArgumentException("復元可能なデータが見つかりませんでした。")
+        }
+
+        var restoredPreferences = false
+        val prefsObj = root.optJSONObject("preferences")
+        if (prefsObj != null && onRestorePreferences != null) {
+            val defaults = ReaderPreferences()
+            val restoredPrefs = ReaderPreferences(
+                themeMode = AppThemeMode.fromId(prefsObj.optString("themeMode", defaults.themeMode.id)),
+                fontStyle = ReaderFontStyle.fromId(prefsObj.optString("fontStyle", defaults.fontStyle.id)),
+                fontSizeSp = prefsObj.optDouble("fontSizeSp", defaults.fontSizeSp.toDouble()).toFloat(),
+                lineHeightMultiplier = prefsObj.optDouble("lineHeightMultiplier", defaults.lineHeightMultiplier.toDouble()).toFloat(),
+                horizontalPaddingDp = prefsObj.optInt("horizontalPaddingDp", defaults.horizontalPaddingDp),
+                showRuby = prefsObj.optBoolean("showRuby", defaults.showRuby),
+                showPrefaceAfterword = prefsObj.optBoolean("showPrefaceAfterword", defaults.showPrefaceAfterword),
+                keepScreenOn = prefsObj.optBoolean("keepScreenOn", defaults.keepScreenOn)
+            )
+            onRestorePreferences(restoredPrefs)
+            restoredPreferences = true
+        }
+
         val array = root.optJSONArray("novels") ?: JSONArray()
         var restored = 0
+        var updated = 0
         var skipped = 0
         var failed = 0
 
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
-            val url = item.optString("url")
-            if (url.isBlank()) continue
-            val existing = findNovelByUrl(url)
-            if (existing != null) {
-                skipped++
-                continue
-            }
-            try {
-                val res = addOrRefreshNovelFromUrl(url)
-                val statusStr = item.optString("status", ReadingStatus.UNREAD.id)
-                val isFav = item.optBoolean("isFavorite", false)
-                val lastEp = item.optInt("lastReadEpisodeNumber", 0)
-                novelDao.setStatus(res.novelId, statusStr)
-                novelDao.setFavorite(res.novelId, isFav)
-                if (lastEp > 0) {
-                    novelDao.markLastRead(res.novelId, lastEp, System.currentTimeMillis())
+            val episodesArray = item.optJSONArray("episodes")
+            if (episodesArray != null) {
+                try {
+                    val wasUpdated = restoreFullNovelItem(item, episodesArray)
+                    if (wasUpdated) updated++ else restored++
+                } catch (_: Exception) {
+                    failed++
                 }
-                restored++
-                delay(700L)
-            } catch (_: Exception) {
-                failed++
+            } else {
+                // Backward-compatible v1 restore (fetches TOC from network)
+                val url = item.optString("url")
+                if (url.isBlank()) continue
+                val existing = findNovelByUrl(url)
+                if (existing != null) {
+                    skipped++
+                    continue
+                }
+                try {
+                    val res = addOrRefreshNovelFromUrl(url)
+                    val statusStr = item.optString("status", ReadingStatus.UNREAD.id)
+                    val isFav = item.optBoolean("isFavorite", false)
+                    val lastEp = item.optInt("lastReadEpisodeNumber", 0)
+                    novelDao.setStatus(res.novelId, statusStr)
+                    novelDao.setFavorite(res.novelId, isFav)
+                    if (lastEp > 0) {
+                        novelDao.markLastRead(res.novelId, lastEp, System.currentTimeMillis())
+                    }
+                    restored++
+                    delay(700L)
+                } catch (_: Exception) {
+                    failed++
+                }
             }
         }
-        BackupRestoreSummary(restored, skipped, failed)
+        BackupRestoreSummary(
+            restoredCount = restored,
+            updatedCount = updated,
+            skippedExistingCount = skipped,
+            failedCount = failed,
+            restoredPreferences = restoredPreferences
+        )
+    }
+
+    private suspend fun restoreFullNovelItem(
+        item: JSONObject,
+        episodesArray: JSONArray
+    ): Boolean {
+        val url = item.optString("url", "")
+        val parsedMatch = if (url.isNotBlank()) NovelUrlParser.parse(url) else null
+        val siteType = item.optString("siteType", "").ifBlank { parsedMatch?.siteType?.id ?: SiteType.NAROU.id }
+        val siteWorkId = item.optString("siteWorkId", "").ifBlank { parsedMatch?.workId ?: "" }
+        if (siteWorkId.isBlank()) {
+            throw IllegalArgumentException("作品IDが不足しています。")
+        }
+
+        val now = System.currentTimeMillis()
+        val existing = novelDao.getNovelBySiteAndWorkId(siteType, siteWorkId)
+        val statusStr = item.optString("status", ReadingStatus.UNREAD.id)
+        val isFav = item.optBoolean("isFavorite", false)
+        val lastReadEp = item.optInt("lastReadEpisodeNumber", 0)
+        val backupLastReadAt = item.optLong("lastReadAt", 0L)
+        val backupAddedAt = item.optLong("addedAt", now).takeIf { it > 0L } ?: now
+        val backupCheckedAt = item.optLong("lastCheckedAt", now).takeIf { it > 0L } ?: now
+
+        val novelId: Long
+        val existingEpisodesByNum: Map<Int, EpisodeEntity>
+        val isUpdate: Boolean
+
+        if (existing == null) {
+            isUpdate = false
+            existingEpisodesByNum = emptyMap()
+            novelId = novelDao.insertNovel(
+                NovelEntity(
+                    siteType = siteType,
+                    siteWorkId = siteWorkId,
+                    url = url.ifBlank { parsedMatch?.canonicalWorkUrl ?: "" },
+                    title = item.optString("title", "無題"),
+                    author = item.optString("author", ""),
+                    synopsis = item.optString("synopsis", ""),
+                    status = statusStr,
+                    isFavorite = isFav,
+                    lastReadEpisodeNumber = lastReadEp,
+                    hasNewUpdates = item.optBoolean("hasNewUpdates", false),
+                    isShortStory = item.optBoolean("isShortStory", false),
+                    addedAt = backupAddedAt,
+                    lastReadAt = backupLastReadAt,
+                    lastCheckedAt = backupCheckedAt
+                )
+            )
+        } else {
+            isUpdate = true
+            novelId = existing.id
+            existingEpisodesByNum = novelDao.getEpisodesForNovelOnce(existing.id)
+                .associateBy { it.episodeNumber }
+            val useBackupProgress = backupLastReadAt >= existing.lastReadAt && lastReadEp > 0
+            novelDao.updateNovel(
+                existing.copy(
+                    title = item.optString("title", existing.title).ifBlank { existing.title },
+                    author = item.optString("author", existing.author).ifBlank { existing.author },
+                    synopsis = item.optString("synopsis", existing.synopsis).ifBlank { existing.synopsis },
+                    status = if (useBackupProgress || existing.status == ReadingStatus.UNREAD.id) statusStr else existing.status,
+                    isFavorite = existing.isFavorite || isFav,
+                    lastReadEpisodeNumber = if (useBackupProgress) lastReadEp else existing.lastReadEpisodeNumber.takeIf { it > 0 } ?: lastReadEp,
+                    lastReadAt = maxOf(existing.lastReadAt, backupLastReadAt),
+                    lastCheckedAt = maxOf(existing.lastCheckedAt, backupCheckedAt)
+                )
+            )
+        }
+
+        val episodesToInsert = ArrayList<EpisodeEntity>(episodesArray.length())
+        for (j in 0 until episodesArray.length()) {
+            val epObj = episodesArray.optJSONObject(j) ?: continue
+            val epNum = epObj.optInt("episodeNumber", j + 1)
+            val prev = existingEpisodesByNum[epNum]
+            val backupDownloaded = epObj.optBoolean("isDownloaded", false)
+            val backupBody = epObj.optString("body", "")
+            val hasBackupBody = backupDownloaded && backupBody.isNotEmpty()
+            val keepExistingBody = prev != null && prev.isDownloaded && !hasBackupBody
+
+            episodesToInsert += EpisodeEntity(
+                id = prev?.id ?: 0L,
+                novelId = novelId,
+                episodeNumber = epNum,
+                remoteId = epObj.optString("remoteId", prev?.remoteId ?: epNum.toString()),
+                chapterTitle = epObj.optString("chapterTitle", prev?.chapterTitle ?: ""),
+                title = epObj.optString("title", prev?.title ?: "第${epNum}話"),
+                url = epObj.optString("url", prev?.url ?: ""),
+                publishedAt = epObj.optString("publishedAt", prev?.publishedAt ?: ""),
+                preface = when {
+                    hasBackupBody -> epObj.optString("preface", "")
+                    keepExistingBody -> prev.preface
+                    else -> ""
+                },
+                body = when {
+                    hasBackupBody -> backupBody
+                    keepExistingBody -> prev.body
+                    else -> ""
+                },
+                afterword = when {
+                    hasBackupBody -> epObj.optString("afterword", "")
+                    keepExistingBody -> prev.afterword
+                    else -> ""
+                },
+                isDownloaded = hasBackupBody || keepExistingBody,
+                isRead = (prev?.isRead == true) || epObj.optBoolean("isRead", false),
+                scrollItemIndex = epObj.optInt("scrollItemIndex", 0).takeIf { it > 0 } ?: (prev?.scrollItemIndex ?: 0),
+                scrollItemOffset = epObj.optInt("scrollItemOffset", 0).takeIf { it > 0 } ?: (prev?.scrollItemOffset ?: 0),
+                downloadedAt = when {
+                    hasBackupBody -> epObj.optLong("downloadedAt", now)
+                    keepExistingBody -> prev.downloadedAt
+                    else -> 0L
+                }
+            )
+        }
+
+        if (episodesToInsert.isNotEmpty()) {
+            novelDao.insertEpisodes(episodesToInsert)
+        }
+        refreshNovelCounts(novelId)
+        return isUpdate
     }
 
     private suspend fun fetchEpisodeContentBySite(

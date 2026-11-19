@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 enum class AppThemeMode(val id: String, val label: String, val description: String) {
@@ -101,5 +102,20 @@ class ReaderPreferencesRepository(private val context: Context) {
 
     suspend fun setKeepScreenOn(keepOn: Boolean) {
         context.readerDataStore.edit { it[Keys.KEEP_SCREEN_ON] = keepOn }
+    }
+
+    suspend fun getCurrentPreferences(): ReaderPreferences = preferencesFlow.first()
+
+    suspend fun restorePreferences(prefs: ReaderPreferences) {
+        context.readerDataStore.edit {
+            it[Keys.THEME_MODE] = prefs.themeMode.id
+            it[Keys.FONT_STYLE] = prefs.fontStyle.id
+            it[Keys.FONT_SIZE_SP] = prefs.fontSizeSp.coerceIn(13f, 26f)
+            it[Keys.LINE_HEIGHT_MULT] = prefs.lineHeightMultiplier.coerceIn(1.4f, 2.4f)
+            it[Keys.HORIZONTAL_PADDING_DP] = prefs.horizontalPaddingDp.coerceIn(12, 40)
+            it[Keys.SHOW_RUBY] = prefs.showRuby
+            it[Keys.SHOW_PREFACE_AFTERWORD] = prefs.showPrefaceAfterword
+            it[Keys.KEEP_SCREEN_ON] = prefs.keepScreenOn
+        }
     }
 }

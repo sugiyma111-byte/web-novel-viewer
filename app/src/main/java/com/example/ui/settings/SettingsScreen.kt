@@ -1,5 +1,6 @@
 package com.example.ui.settings
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -31,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -69,6 +71,9 @@ import com.example.ui.theme.ShipporiMinchoFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,6 +88,8 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showClearCacheConfirm by rememberSaveable { mutableStateOf(false) }
+    var includeBodiesInBackup by rememberSaveable { mutableStateOf(true) }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage ?: return@LaunchedEffect
@@ -97,13 +104,13 @@ fun SettingsScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                val json = viewModel.generateBackupJson()
+                val json = viewModel.generateBackupJson(includeDownloadedBodies = includeBodiesInBackup)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(json.toByteArray(Charsets.UTF_8))
                     }
                 }
-                viewModel.showMessage("本棚のバックアップを書き出しました。")
+                viewModel.showMessage("バックアップファイルを書き出しました。")
             } catch (e: Exception) {
                 viewModel.showMessage("書き出しに失敗しました：${e.message ?: "エラー"}")
             }
@@ -114,20 +121,7 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            try {
-                val text = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                }
-                if (text.isNullOrBlank()) {
-                    viewModel.showMessage("ファイルが空です。")
-                } else {
-                    viewModel.restoreFromBackupJson(text)
-                }
-            } catch (e: Exception) {
-                viewModel.showMessage("読み込みに失敗しました：${e.message ?: "エラー"}")
-            }
-        }
+        pendingImportUri = uri
     }
 
     Scaffold(
@@ -293,18 +287,32 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "端末の買い替え時に備えて、本棚のURL一覧と栞の位置をJSONファイルとして保存・復元できます。",
+                            text = "端末変更や再インストールに備えて、本棚・各話の既読状態・栞の位置・読書設定をJSONファイルで書き出し・復元できます（オフラインで復元可能）。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        SettingsToggleItem(
+                            title = "ダウンロード済み本文も含める",
+                            checked = includeBodiesInBackup,
+                            onCheckedChange = { includeBodiesInBackup = it },
+                            tag = "settings_backup_include_bodies_switch"
+                        )
+                        if (uiState.isBusy) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             OutlinedButton(
-                                onClick = { exportLauncher.launch("shiori_bunko_backup.json") },
-                                enabled = !uiState.isBusy && uiState.totalNovels > 0,
+                                onClick = {
+                                    val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                                    exportLauncher.launch("shiori_bunko_backup_$stamp.json")
+                                },
+                                enabled = !uiState.isBusy,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .weight(1f)
@@ -316,7 +324,7 @@ fun SettingsScreen(
                                 Text("書き出す")
                             }
                             OutlinedButton(
-                                onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) },
+                                onClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
                                 enabled = !uiState.isBusy,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
@@ -396,6 +404,46 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearCacheConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    val importTargetUri = pendingImportUri
+    if (importTargetUri != null) {
+        AlertDialog(
+            onDismissRequest = { pendingImportUri = null },
+            title = { Text("バックアップから復元しますか？") },
+            text = { Text("選択したJSONファイルから本棚・既読状態・栞の位置・読書設定を復元します。すでに本棚にある作品はデータが統合されます。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingImportUri = null
+                        scope.launch {
+                            try {
+                                val text = withContext(Dispatchers.IO) {
+                                    context.contentResolver.openInputStream(importTargetUri)
+                                        ?.bufferedReader(Charsets.UTF_8)
+                                        ?.use { it.readText() }
+                                }
+                                if (text.isNullOrBlank()) {
+                                    viewModel.showMessage("ファイルが空です。")
+                                } else {
+                                    viewModel.restoreFromBackupJson(text)
+                                }
+                            } catch (e: Exception) {
+                                viewModel.showMessage("読み込みに失敗しました：${e.message ?: "エラー"}")
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_import_backup_button")
+                ) {
+                    Text("復元する")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportUri = null }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }

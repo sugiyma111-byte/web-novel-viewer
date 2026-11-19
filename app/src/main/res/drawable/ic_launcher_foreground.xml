@@ -1,8 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/img_icon_shiori_1795091041661"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Open book left page -->
+    <path
+        android:fillColor="#FAF6EE"
+        android:pathData="M29,37 C37,35 46,36 53,41 L53,73 C46,68 37,67 29,69 Z" />
+    <!-- Open book right page -->
+    <path
+        android:fillColor="#F2EBDC"
+        android:pathData="M79,37 C71,35 62,36 55,41 L55,73 C62,68 71,67 79,69 Z" />
+    <!-- Bookmark ribbon -->
+    <path
+        android:fillColor="#E8C574"
+        android:pathData="M61,36 L68,36 L68,58 L64.5,54 L61,58 Z" />
+</vector>

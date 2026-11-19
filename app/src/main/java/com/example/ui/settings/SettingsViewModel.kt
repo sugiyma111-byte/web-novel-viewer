@@ -59,17 +59,39 @@ class SettingsViewModel(
     fun setShowPrefaceAfterword(show: Boolean) = viewModelScope.launch { preferencesRepository.setShowPrefaceAfterword(show) }
     fun setKeepScreenOn(keep: Boolean) = viewModelScope.launch { preferencesRepository.setKeepScreenOn(keep) }
 
-    suspend fun generateBackupJson(): String = novelRepository.exportBackupJson()
+    suspend fun generateBackupJson(includeDownloadedBodies: Boolean): String {
+        _isBusy.value = true
+        return try {
+            val prefs = preferencesRepository.getCurrentPreferences()
+            novelRepository.exportBackupJson(
+                preferences = prefs,
+                includeDownloadedBodies = includeDownloadedBodies
+            )
+        } finally {
+            _isBusy.value = false
+        }
+    }
 
     fun restoreFromBackupJson(jsonText: String) {
         if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                val res = novelRepository.importBackupJson(jsonText)
-                _snackbarMessage.value =
-                    "復元完了：新規${res.restoredCount}件、登録済み${res.skippedExistingCount}件" +
-                        if (res.failedCount > 0) "（失敗${res.failedCount}件）" else ""
+                val res = novelRepository.importBackupJson(
+                    jsonText = jsonText,
+                    onRestorePreferences = { prefs ->
+                        preferencesRepository.restorePreferences(prefs)
+                    }
+                )
+                val parts = buildList {
+                    if (res.restoredCount > 0) add("新規${res.restoredCount}件")
+                    if (res.updatedCount > 0) add("統合${res.updatedCount}件")
+                    if (res.skippedExistingCount > 0) add("登録済み${res.skippedExistingCount}件")
+                    if (res.restoredPreferences) add("読書設定を復元")
+                }
+                val summary = if (parts.isEmpty()) "変更なし" else parts.joinToString("・")
+                val failSuffix = if (res.failedCount > 0) "（失敗${res.failedCount}件）" else ""
+                _snackbarMessage.value = "復元完了：$summary$failSuffix"
             } catch (e: Exception) {
                 _snackbarMessage.value = "バックアップの読み込みに失敗しました：${e.message ?: "形式が不正です"}"
             } finally {
