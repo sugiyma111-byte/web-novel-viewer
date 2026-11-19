@@ -1,0 +1,80 @@
+<resources>
+    <string name="app_name">しおり文庫</string>
+
+    <!-- Navigation -->
+    <string name="nav_library">本棚</string>
+    <string name="nav_browser">探す</string>
+    <string name="nav_settings">設定</string>
+
+    <!-- Sites -->
+    <string name="site_narou">小説家になろう</string>
+    <string name="site_hameln">ハーメルン</string>
+    <string name="site_kakuyomu">カクヨム</string>
+
+    <!-- Library -->
+    <string name="library_title">しおり文庫</string>
+    <string name="library_search_placeholder">作品名・作者名で検索</string>
+    <string name="library_add_novel">URLから作品を追加</string>
+    <string name="library_check_updates">更新チェック</string>
+    <string name="library_empty_title">まだ本棚に作品がありません</string>
+    <string name="library_empty_subtitle">小説家になろう・ハーメルン・カクヨムの作品を保存して、紙の本のようにオフラインで読みましょう。</string>
+    <string name="library_empty_action_browser">アプリ内ブラウザで探す</string>
+    <string name="library_empty_action_url">URLを貼り付けて追加</string>
+
+    <!-- Filters -->
+    <string name="filter_all">すべて</string>
+    <string name="filter_reading">読書中</string>
+    <string name="filter_unread">積読</string>
+    <string name="filter_completed">読了</string>
+    <string name="filter_favorite">お気に入り</string>
+
+    <!-- Add URL Dialog -->
+    <string name="dialog_add_url_title">作品を本棚に追加</string>
+    <string name="dialog_add_url_hint">https://ncode.syosetu.com/n...</string>
+    <string name="dialog_add_url_supported">対応サイト：小説家になろう / ハーメルン / カクヨム</string>
+    <string name="action_paste">貼り付け</string>
+    <string name="action_add">追加</string>
+    <string name="action_cancel">キャンセル</string>
+    <string name="action_close">閉じる</string>
+    <string name="action_delete">削除</string>
+
+    <!-- Detail -->
+    <string name="detail_continue_reading">続きから読む</string>
+    <string name="detail_start_reading">最初から読む</string>
+    <string name="detail_download_all">未保存を一括ダウンロード</string>
+    <string name="detail_cancel_download">ダウンロードを停止</string>
+    <string name="detail_update_toc">目次を更新</string>
+    <string name="detail_open_in_browser">ブラウザで開く</string>
+    <string name="detail_toc_title">目次</string>
+    <string name="detail_synopsis_title">あらすじ</string>
+    <string name="detail_delete_title">本棚から削除しますか？</string>
+    <string name="detail_delete_message">保存済みの本文データと栞の位置が端末から削除されます。</string>
+
+    <!-- Reader -->
+    <string name="reader_prev_episode">前の話</string>
+    <string name="reader_next_episode">次の話</string>
+    <string name="reader_settings_title">表示設定</string>
+    <string name="reader_toc_title">目次</string>
+    <string name="reader_preface_label">前書き</string>
+    <string name="reader_afterword_label">後書き</string>
+
+    <!-- Browser -->
+    <string name="browser_save_novel">この作品を本棚に保存</string>
+    <string name="browser_open_saved">保存済みの作品を開く</string>
+    <string name="browser_url_placeholder">URLまたは検索語を入力</string>
+
+    <!-- Settings -->
+    <string name="settings_title">設定</string>
+    <string name="settings_theme_title">紙面テーマ</string>
+    <string name="settings_theme_kinari">生成り（文庫紙）</string>
+    <string name="settings_theme_white">白紙</string>
+    <string name="settings_theme_dark">夜読（ダーク）</string>
+    <string name="settings_font_title">本文フォント</string>
+    <string name="settings_font_mincho">しっぽり明朝</string>
+    <string name="settings_font_gothic">Noto Sans JP（ゴシック）</string>
+    <string name="settings_backup_title">本棚データのバックアップ</string>
+    <string name="settings_export_backup">本棚をJSONで書き出す</string>
+    <string name="settings_import_backup">バックアップから復元する</string>
+    <string name="settings_about_title">アプリについて・免責事項</string>
+    <string name="settings_disclaimer">しおり文庫は、個人がオフラインで快適にWeb小説を読むための非公式ビューアーです。小説家になろう・ハーメルン・カクヨム等の各運営会社とは一切関係ありません。各作品の著作権は著作者に帰属します。サーバーへの負荷を抑えるため、連続取得時には待機時間を設けています。</string>
+</resources>
