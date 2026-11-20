@@ -1,12 +1,24 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "novels",
-    indices = [Index(value = ["siteType", "siteWorkId"], unique = true)]
+    foreignKeys = [
+        ForeignKey(
+            entity = FolderEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["folderId"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [
+        Index(value = ["siteType", "siteWorkId"], unique = true),
+        Index(value = ["folderId"])
+    ]
 )
 data class NovelEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -26,5 +38,6 @@ data class NovelEntity(
     val isShortStory: Boolean = false,
     val addedAt: Long = System.currentTimeMillis(),
     val lastReadAt: Long = 0L,
-    val lastCheckedAt: Long = System.currentTimeMillis()
+    val lastCheckedAt: Long = System.currentTimeMillis(),
+    val folderId: Long? = null
 )

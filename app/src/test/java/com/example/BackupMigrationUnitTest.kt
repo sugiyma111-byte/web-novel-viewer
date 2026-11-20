@@ -230,4 +230,68 @@ class BackupMigrationUnitTest {
     fun rejectsForeignAppBackupFile() = runTest {
         targetRepo.importBackupJson("""{"app":"OtherApp","novels":[]}""")
     }
+
+    @Test
+    fun foldersAndAssignmentsRoundTripInBackup() = runTest {
+        val fantasyId = sourceRepo.createFolder("異世界ファンタジー")
+        sourceRepo.createFolder("空フォルダ")
+
+        val novelId = sourceDb.novelDao().insertNovel(
+            NovelEntity(
+                siteType = "narou",
+                siteWorkId = "n5555zz",
+                url = "https://ncode.syosetu.com/n5555zz/",
+                title = "フォルダ付き作品",
+                author = "作者A",
+                folderId = fantasyId
+            )
+        )
+        sourceDb.novelDao().insertEpisodes(
+            listOf(
+                EpisodeEntity(
+                    novelId = novelId,
+                    episodeNumber = 1,
+                    remoteId = "1",
+                    title = "第一話",
+                    url = "https://ncode.syosetu.com/n5555zz/1/",
+                    body = "本文",
+                    isDownloaded = true
+                )
+            )
+        )
+
+        val json = sourceRepo.exportBackupJson(includeDownloadedBodies = true)
+        val summary = targetRepo.importBackupJson(json)
+
+        assertEquals(1, summary.restoredCount)
+        val restoredFolders = targetDb.novelDao().getAllFoldersOnce()
+        assertEquals(listOf("異世界ファンタジー", "空フォルダ"), restoredFolders.map { it.name })
+
+        val restoredNovel = targetDb.novelDao().getNovelBySiteAndWorkId("narou", "n5555zz")
+        assertNotNull(restoredNovel)
+        val expectedFolderId = restoredFolders.first { it.name == "異世界ファンタジー" }.id
+        assertEquals(expectedFolderId, restoredNovel!!.folderId)
+    }
+
+    @Test
+    fun deletingFolderKeepsNovelsAsUnassigned() = runTest {
+        val folderId = sourceRepo.createFolder("一時フォルダ")
+        val novelId = sourceDb.novelDao().insertNovel(
+            NovelEntity(
+                siteType = "hameln",
+                siteWorkId = "77777",
+                url = "https://syosetu.org/novel/77777/",
+                title = "消えない作品",
+                author = "作者B",
+                folderId = folderId
+            )
+        )
+
+        sourceRepo.deleteFolder(folderId)
+
+        val remainingNovel = sourceDb.novelDao().getNovelById(novelId)
+        assertNotNull(remainingNovel)
+        assertEquals(null, remainingNovel!!.folderId)
+        assertTrue(sourceDb.novelDao().getAllFoldersOnce().isEmpty())
+    }
 }

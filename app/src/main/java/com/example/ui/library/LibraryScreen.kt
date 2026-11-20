@@ -31,13 +31,18 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -102,7 +107,13 @@ fun LibraryScreen(
 
     var showSearchBar by rememberSaveable { mutableStateOf(false) }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var showFolderManager by rememberSaveable { mutableStateOf(false) }
+    var movingNovel by remember { mutableStateOf<NovelEntity?>(null) }
     var dialogInitialUrl by rememberSaveable { mutableStateOf("") }
+
+    val folderNameById = remember(uiState.folders) {
+        uiState.folders.associate { it.id to it.name }
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage ?: return@LaunchedEffect
@@ -144,6 +155,15 @@ fun LibraryScreen(
                     titleContentColor = MaterialTheme.colorScheme.onBackground
                 ),
                 actions = {
+                    IconButton(
+                        onClick = { showFolderManager = true },
+                        modifier = Modifier.testTag("library_manage_folders_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CreateNewFolder,
+                            contentDescription = "フォルダ管理"
+                        )
+                    }
                     IconButton(
                         onClick = {
                             showSearchBar = !showSearchBar
@@ -223,13 +243,93 @@ fun LibraryScreen(
                     )
                 }
 
-                // Filter chip bar
+                // Folder strip (visible once user has novels or created folders)
+                if (uiState.totalCount > 0 || uiState.folders.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val isAllFolders = uiState.selectedFolderFilter == FolderFilter.All
+                        FilterChip(
+                            selected = isAllFolders,
+                            onClick = { viewModel.selectFolderFilter(FolderFilter.All) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isAllFolders) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text("すべて (${uiState.totalCount})") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            modifier = Modifier.testTag("folder_chip_all")
+                        )
+
+                        if (uiState.folders.isNotEmpty()) {
+                            val isUnassigned = uiState.selectedFolderFilter == FolderFilter.Unassigned
+                            FilterChip(
+                                selected = isUnassigned,
+                                onClick = { viewModel.selectFolderFilter(FolderFilter.Unassigned) },
+                                label = { Text("未分類 (${uiState.unassignedCount})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                modifier = Modifier.testTag("folder_chip_unassigned")
+                            )
+                        }
+
+                        uiState.folders.forEach { folder ->
+                            val selected = (uiState.selectedFolderFilter as? FolderFilter.ByFolder)?.folderId == folder.id
+                            val count = uiState.folderCounts[folder.id] ?: 0
+                            FilterChip(
+                                selected = selected,
+                                onClick = { viewModel.selectFolderFilter(FolderFilter.ByFolder(folder.id)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (selected) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("${folder.name} ($count)") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                modifier = Modifier.testTag("folder_chip_${folder.id}")
+                            )
+                        }
+
+                        AssistChip(
+                            onClick = { showFolderManager = true },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(if (uiState.folders.isEmpty()) "フォルダ作成" else "管理") },
+                            modifier = Modifier.testTag("folder_chip_manage")
+                        )
+                    }
+                }
+
+                // Status filter chip bar
                 if (uiState.totalCount > 0) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         LibraryFilter.entries.forEach { filter ->
@@ -288,6 +388,7 @@ fun LibraryScreen(
                         }
                     )
                 } else if (uiState.novels.isEmpty()) {
+                    val isFolderFiltered = uiState.selectedFolderFilter != FolderFilter.All
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -296,19 +397,36 @@ fun LibraryScreen(
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "該当する作品がありません",
+                                text = if (isFolderFiltered && uiState.searchQuery.isBlank() && uiState.selectedFilter == LibraryFilter.ALL) {
+                                    "このフォルダにはまだ作品がありません"
+                                } else {
+                                    "該当する作品がありません"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "検索キーワードや絞り込み条件を変更してみてください。",
+                                text = if (isFolderFiltered && uiState.searchQuery.isBlank() && uiState.selectedFilter == LibraryFilter.ALL) {
+                                    "各作品カードのフォルダアイコンから作品を移動できます。"
+                                } else {
+                                    "検索キーワードやフォルダ・絞り込み条件を変更してみてください。"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
+                            if (isFolderFiltered) {
+                                TextButton(
+                                    onClick = { viewModel.selectFolderFilter(FolderFilter.All) },
+                                    modifier = Modifier.testTag("folder_empty_show_all_button")
+                                ) {
+                                    Text("すべての作品を表示")
+                                }
+                            }
                         }
                     }
                 } else {
@@ -325,6 +443,7 @@ fun LibraryScreen(
                         items(uiState.novels, key = { it.id }) { novel ->
                             BunkoNovelCard(
                                 novel = novel,
+                                folderName = novel.folderId?.let { folderNameById[it] },
                                 onClick = { onOpenNovelDetail(novel.id) },
                                 onContinueReading = {
                                     val targetEp = if (novel.lastReadEpisodeNumber > 0) {
@@ -334,7 +453,8 @@ fun LibraryScreen(
                                     }
                                     onOpenReader(novel.id, targetEp)
                                 },
-                                onToggleFavorite = { viewModel.toggleFavorite(novel) }
+                                onToggleFavorite = { viewModel.toggleFavorite(novel) },
+                                onMoveToFolder = { movingNovel = novel }
                             )
                         }
                     }
@@ -351,6 +471,34 @@ fun LibraryScreen(
             onSubmit = { url ->
                 showAddDialog = false
                 viewModel.addNovelFromUrl(url, autoDownload = true)
+            }
+        )
+    }
+
+    if (showFolderManager) {
+        FolderManagerDialog(
+            folders = uiState.folders,
+            folderCounts = uiState.folderCounts,
+            onDismiss = { showFolderManager = false },
+            onCreateFolder = viewModel::createFolder,
+            onRenameFolder = viewModel::renameFolder,
+            onDeleteFolder = viewModel::deleteFolder
+        )
+    }
+
+    val targetMoveNovel = movingNovel
+    if (targetMoveNovel != null) {
+        MoveToFolderDialog(
+            novelTitle = targetMoveNovel.title,
+            currentFolderId = targetMoveNovel.folderId,
+            folders = uiState.folders,
+            onDismiss = { movingNovel = null },
+            onSelectFolder = { folderId ->
+                val name = folderId?.let { folderNameById[it] }
+                viewModel.moveNovelToFolder(targetMoveNovel.id, folderId, name)
+            },
+            onCreateAndMove = { newName ->
+                viewModel.createFolderAndMoveNovel(targetMoveNovel.id, newName)
             }
         )
     }
@@ -456,9 +604,11 @@ private fun EmptyLibraryView(
 @Composable
 private fun BunkoNovelCard(
     novel: NovelEntity,
+    folderName: String?,
     onClick: () -> Unit,
     onContinueReading: () -> Unit,
-    onToggleFavorite: () -> Unit
+    onToggleFavorite: () -> Unit,
+    onMoveToFolder: () -> Unit
 ) {
     val siteType = SiteType.fromId(novel.siteType)
     val spineColor = siteAccentColor(siteType)
@@ -484,7 +634,7 @@ private fun BunkoNovelCard(
             Box(
                 modifier = Modifier
                     .width(6.dp)
-                    .height(152.dp)
+                    .height(156.dp)
                     .background(spineColor)
             )
             Column(
@@ -509,6 +659,33 @@ private fun BunkoNovelCard(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
+                    if (!folderName.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = folderName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 84.dp)
+                                )
+                            }
+                        }
+                    }
                     if (novel.hasNewUpdates) {
                         Surface(
                             color = MaterialTheme.colorScheme.primary,
@@ -524,6 +701,23 @@ private fun BunkoNovelCard(
                         }
                     }
                     Spacer(modifier = Modifier.weight(1f))
+                    IconButton(
+                        onClick = onMoveToFolder,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("novel_folder_button_${novel.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DriveFileMove,
+                            contentDescription = "フォルダへ移動",
+                            tint = if (folderName != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                     IconButton(
                         onClick = onToggleFavorite,
                         modifier = Modifier

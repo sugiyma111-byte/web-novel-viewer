@@ -28,12 +28,14 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -78,6 +80,7 @@ import com.example.data.model.SiteType
 import com.example.ui.components.DownloadProgressBanner
 import com.example.ui.components.SiteBadge
 import com.example.ui.components.siteAccentColor
+import com.example.ui.library.MoveToFolderDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,6 +94,7 @@ fun NovelDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var showMoveFolderDialog by rememberSaveable { mutableStateOf(false) }
     var synopsisExpanded by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(uiState.snackbarMessage) {
@@ -190,9 +194,12 @@ fun NovelDetailScreen(
             ) {
                 // Header book card
                 item(key = "header") {
+                    val currentFolderName = uiState.folders.firstOrNull { it.id == novel.folderId }?.name
                     NovelHeaderCard(
                         novel = novel,
+                        folderName = currentFolderName,
                         onSelectStatus = viewModel::setReadingStatus,
+                        onChangeFolder = { showMoveFolderDialog = true },
                         onContinueReading = {
                             val epNum = if (novel.lastReadEpisodeNumber > 0) novel.lastReadEpisodeNumber else 1
                             onOpenReader(novel.id, epNum)
@@ -403,12 +410,28 @@ fun NovelDetailScreen(
             }
         )
     }
+
+    if (showMoveFolderDialog && novel != null) {
+        MoveToFolderDialog(
+            novelTitle = novel.title,
+            currentFolderId = novel.folderId,
+            folders = uiState.folders,
+            onDismiss = { showMoveFolderDialog = false },
+            onSelectFolder = { folderId ->
+                val folderName = uiState.folders.firstOrNull { it.id == folderId }?.name
+                viewModel.moveToFolder(folderId, folderName)
+            },
+            onCreateAndMove = viewModel::createFolderAndMove
+        )
+    }
 }
 
 @Composable
 private fun NovelHeaderCard(
     novel: NovelEntity,
+    folderName: String?,
     onSelectStatus: (ReadingStatus) -> Unit,
+    onChangeFolder: () -> Unit,
     onContinueReading: () -> Unit
 ) {
     val siteType = SiteType.fromId(novel.siteType)
@@ -478,7 +501,34 @@ private fun NovelHeaderCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Folder selector chip
+            AssistChip(
+                onClick = onChangeFolder,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = if (folderName.isNullOrBlank()) {
+                            "フォルダ：未分類（タップして設定）"
+                        } else {
+                            "フォルダ：$folderName"
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                modifier = Modifier.testTag("detail_folder_chip")
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             Button(
                 onClick = onContinueReading,

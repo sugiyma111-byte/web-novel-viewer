@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.EpisodeEntity
+import com.example.data.local.FolderEntity
 import com.example.data.local.NovelEntity
 import com.example.data.model.ReadingStatus
 import com.example.data.repository.DownloadProgress
@@ -18,6 +19,7 @@ import kotlinx.coroutines.launch
 data class NovelDetailUiState(
     val novel: NovelEntity? = null,
     val episodes: List<EpisodeEntity> = emptyList(),
+    val folders: List<FolderEntity> = emptyList(),
     val isDescending: Boolean = false,
     val isRefreshingToc: Boolean = false,
     val downloadProgress: DownloadProgress? = null,
@@ -42,6 +44,7 @@ class NovelDetailViewModel(
     val uiState: StateFlow<NovelDetailUiState> = combine(
         repository.observeNovel(novelId),
         repository.observeEpisodes(novelId),
+        repository.allFolders,
         _isDescending,
         _isRefreshingToc,
         repository.downloadProgress,
@@ -50,14 +53,17 @@ class NovelDetailViewModel(
         val novel = values[0] as NovelEntity?
         @Suppress("UNCHECKED_CAST")
         val rawEpisodes = values[1] as List<EpisodeEntity>
-        val descending = values[2] as Boolean
-        val refreshing = values[3] as Boolean
-        val dlProgress = values[4] as DownloadProgress?
-        val message = values[5] as String?
+        @Suppress("UNCHECKED_CAST")
+        val folders = values[2] as List<FolderEntity>
+        val descending = values[3] as Boolean
+        val refreshing = values[4] as Boolean
+        val dlProgress = values[5] as DownloadProgress?
+        val message = values[6] as String?
 
         NovelDetailUiState(
             novel = novel,
             episodes = if (descending) rawEpisodes.reversed() else rawEpisodes,
+            folders = folders,
             isDescending = descending,
             isRefreshingToc = refreshing,
             downloadProgress = dlProgress?.takeIf { it.novelId == novelId },
@@ -83,6 +89,33 @@ class NovelDetailViewModel(
     fun setReadingStatus(status: ReadingStatus) {
         viewModelScope.launch {
             repository.setReadingStatus(novelId, status)
+        }
+    }
+
+    fun moveToFolder(folderId: Long?, folderName: String?) {
+        viewModelScope.launch {
+            try {
+                repository.moveNovelToFolder(novelId, folderId)
+                _snackbarMessage.value = if (folderName.isNullOrBlank()) {
+                    "「未分類」に移動しました。"
+                } else {
+                    "「$folderName」に移動しました。"
+                }
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.message ?: "フォルダの移動に失敗しました。"
+            }
+        }
+    }
+
+    fun createFolderAndMove(folderName: String) {
+        viewModelScope.launch {
+            try {
+                val newFolderId = repository.createFolder(folderName)
+                repository.moveNovelToFolder(novelId, newFolderId)
+                _snackbarMessage.value = "フォルダ「${folderName.trim()}」を作成して移動しました。"
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.message ?: "フォルダの作成・移動に失敗しました。"
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import com.example.data.local.EpisodeEntity
+import com.example.data.local.FolderEntity
 import com.example.data.local.NovelDao
 import com.example.data.local.NovelEntity
 import com.example.data.model.ReadingStatus
@@ -77,6 +78,7 @@ class NovelRepository(
     val downloadProgress: StateFlow<DownloadProgress?> = _downloadProgress.asStateFlow()
 
     val allNovels: Flow<List<NovelEntity>> = novelDao.observeAllNovels()
+    val allFolders: Flow<List<FolderEntity>> = novelDao.observeAllFolders()
     val totalDownloadedEpisodes: Flow<Int> = novelDao.observeTotalDownloadedEpisodes()
 
     fun observeNovel(novelId: Long): Flow<NovelEntity?> = novelDao.observeNovelById(novelId)
@@ -91,7 +93,10 @@ class NovelRepository(
         return novelDao.getNovelBySiteAndWorkId(match.siteType.id, match.workId)
     }
 
-    suspend fun addOrRefreshNovelFromUrl(rawInput: String): AddNovelResult = withContext(Dispatchers.IO) {
+    suspend fun addOrRefreshNovelFromUrl(
+        rawInput: String,
+        initialFolderId: Long? = null
+    ): AddNovelResult = withContext(Dispatchers.IO) {
         val match = NovelUrlParser.parse(rawInput)
             ?: throw IllegalArgumentException("対応していないURLです。小説家になろう・ハーメルン・カクヨムの作品URLを入力してください。")
 
@@ -127,7 +132,8 @@ class NovelRepository(
                     totalEpisodes = parsedToc.episodes.size,
                     isShortStory = parsedToc.isShortStory,
                     addedAt = now,
-                    lastCheckedAt = now
+                    lastCheckedAt = now,
+                    folderId = initialFolderId
                 )
             )
         } else {
@@ -345,6 +351,52 @@ class NovelRepository(
         novelDao.deleteNovelById(novelId)
     }
 
+    suspend fun createFolder(rawName: String): Long = withContext(Dispatchers.IO) {
+        val name = rawName.trim()
+        if (name.isEmpty()) {
+            throw IllegalArgumentException("フォルダ名を入力してください。")
+        }
+        if (name.length > 30) {
+            throw IllegalArgumentException("フォルダ名は30文字以内で入力してください。")
+        }
+        val existing = novelDao.getFolderByName(name)
+        if (existing != null) {
+            throw IllegalArgumentException("同じ名前のフォルダがすでに存在します。")
+        }
+        val nextOrder = novelDao.getNextFolderSortOrder()
+        novelDao.insertFolder(
+            FolderEntity(
+                name = name,
+                sortOrder = nextOrder,
+                createdAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun renameFolder(folderId: Long, rawName: String) = withContext(Dispatchers.IO) {
+        val name = rawName.trim()
+        if (name.isEmpty()) {
+            throw IllegalArgumentException("フォルダ名を入力してください。")
+        }
+        if (name.length > 30) {
+            throw IllegalArgumentException("フォルダ名は30文字以内で入力してください。")
+        }
+        val existing = novelDao.getFolderByName(name)
+        if (existing != null && existing.id != folderId) {
+            throw IllegalArgumentException("同じ名前のフォルダがすでに存在します。")
+        }
+        novelDao.renameFolder(folderId, name)
+    }
+
+    suspend fun deleteFolder(folderId: Long) = withContext(Dispatchers.IO) {
+        novelDao.clearFolderFromNovels(folderId)
+        novelDao.deleteFolderById(folderId)
+    }
+
+    suspend fun moveNovelToFolder(novelId: Long, folderId: Long?) = withContext(Dispatchers.IO) {
+        novelDao.setNovelFolder(novelId, folderId)
+    }
+
     suspend fun saveReadingPosition(
         novelId: Long,
         episodeNumber: Int,
@@ -374,6 +426,19 @@ class NovelRepository(
         preferences: ReaderPreferences? = null,
         includeDownloadedBodies: Boolean = true
     ): String = withContext(Dispatchers.IO) {
+        val folders = novelDao.getAllFoldersOnce()
+        val folderNameById = folders.associate { it.id to it.name }
+        val foldersArray = JSONArray()
+        for (folder in folders) {
+            foldersArray.put(
+                JSONObject().apply {
+                    put("name", folder.name)
+                    put("sortOrder", folder.sortOrder)
+                    put("createdAt", folder.createdAt)
+                }
+            )
+        }
+
         val novels = novelDao.getAllNovelsOnce()
         val novelsArray = JSONArray()
         for (novel in novels) {
@@ -418,6 +483,10 @@ class NovelRepository(
                 put("addedAt", novel.addedAt)
                 put("lastReadAt", novel.lastReadAt)
                 put("lastCheckedAt", novel.lastCheckedAt)
+                val folderName = novel.folderId?.let { folderNameById[it] }
+                if (!folderName.isNullOrBlank()) {
+                    put("folderName", folderName)
+                }
                 put("episodes", episodesArray)
             }
             novelsArray.put(obj)
@@ -443,6 +512,7 @@ class NovelRepository(
                     }
                 )
             }
+            put("folders", foldersArray)
             put("novels", novelsArray)
         }
         if (includeDownloadedBodies) root.toString() else root.toString(2)
@@ -479,6 +549,27 @@ class NovelRepository(
             restoredPreferences = true
         }
 
+        val folderIdByName = mutableMapOf<String, Long>()
+        novelDao.getAllFoldersOnce().forEach { folderIdByName[it.name] = it.id }
+
+        val foldersArray = root.optJSONArray("folders")
+        if (foldersArray != null) {
+            for (i in 0 until foldersArray.length()) {
+                val fObj = foldersArray.optJSONObject(i) ?: continue
+                val fName = fObj.optString("name", "").trim()
+                if (fName.isEmpty() || folderIdByName.containsKey(fName)) continue
+                val nextOrder = novelDao.getNextFolderSortOrder()
+                val newId = novelDao.insertFolder(
+                    FolderEntity(
+                        name = fName,
+                        sortOrder = fObj.optInt("sortOrder", nextOrder),
+                        createdAt = fObj.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+                folderIdByName[fName] = newId
+            }
+        }
+
         val array = root.optJSONArray("novels") ?: JSONArray()
         var restored = 0
         var updated = 0
@@ -487,10 +578,28 @@ class NovelRepository(
 
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
+            val folderName = item.optString("folderName", "").trim()
+            val resolvedFolderId = if (folderName.isNotEmpty()) {
+                folderIdByName[folderName] ?: run {
+                    val nextOrder = novelDao.getNextFolderSortOrder()
+                    val createdId = novelDao.insertFolder(
+                        FolderEntity(
+                            name = folderName,
+                            sortOrder = nextOrder,
+                            createdAt = System.currentTimeMillis()
+                        )
+                    )
+                    folderIdByName[folderName] = createdId
+                    createdId
+                }
+            } else {
+                null
+            }
+
             val episodesArray = item.optJSONArray("episodes")
             if (episodesArray != null) {
                 try {
-                    val wasUpdated = restoreFullNovelItem(item, episodesArray)
+                    val wasUpdated = restoreFullNovelItem(item, episodesArray, resolvedFolderId)
                     if (wasUpdated) updated++ else restored++
                 } catch (_: Exception) {
                     failed++
@@ -505,7 +614,7 @@ class NovelRepository(
                     continue
                 }
                 try {
-                    val res = addOrRefreshNovelFromUrl(url)
+                    val res = addOrRefreshNovelFromUrl(url, initialFolderId = resolvedFolderId)
                     val statusStr = item.optString("status", ReadingStatus.UNREAD.id)
                     val isFav = item.optBoolean("isFavorite", false)
                     val lastEp = item.optInt("lastReadEpisodeNumber", 0)
@@ -532,7 +641,8 @@ class NovelRepository(
 
     private suspend fun restoreFullNovelItem(
         item: JSONObject,
-        episodesArray: JSONArray
+        episodesArray: JSONArray,
+        resolvedFolderId: Long?
     ): Boolean {
         val url = item.optString("url", "")
         val parsedMatch = if (url.isNotBlank()) NovelUrlParser.parse(url) else null
@@ -573,7 +683,8 @@ class NovelRepository(
                     isShortStory = item.optBoolean("isShortStory", false),
                     addedAt = backupAddedAt,
                     lastReadAt = backupLastReadAt,
-                    lastCheckedAt = backupCheckedAt
+                    lastCheckedAt = backupCheckedAt,
+                    folderId = resolvedFolderId
                 )
             )
         } else {
@@ -591,7 +702,8 @@ class NovelRepository(
                     isFavorite = existing.isFavorite || isFav,
                     lastReadEpisodeNumber = if (useBackupProgress) lastReadEp else existing.lastReadEpisodeNumber.takeIf { it > 0 } ?: lastReadEp,
                     lastReadAt = maxOf(existing.lastReadAt, backupLastReadAt),
-                    lastCheckedAt = maxOf(existing.lastCheckedAt, backupCheckedAt)
+                    lastCheckedAt = maxOf(existing.lastCheckedAt, backupCheckedAt),
+                    folderId = existing.folderId ?: resolvedFolderId
                 )
             )
         }

@@ -147,4 +147,32 @@ interface NovelDao {
 
     @Query("UPDATE novels SET downloadedEpisodes = 0")
     suspend fun resetAllDownloadedCounts()
+
+    // Folders
+    @Query("SELECT * FROM folders ORDER BY sortOrder ASC, createdAt ASC")
+    fun observeAllFolders(): Flow<List<FolderEntity>>
+
+    @Query("SELECT * FROM folders ORDER BY sortOrder ASC, createdAt ASC")
+    suspend fun getAllFoldersOnce(): List<FolderEntity>
+
+    @Query("SELECT * FROM folders WHERE name = :name LIMIT 1")
+    suspend fun getFolderByName(name: String): FolderEntity?
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM folders")
+    suspend fun getNextFolderSortOrder(): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertFolder(folder: FolderEntity): Long
+
+    @Query("UPDATE folders SET name = :newName WHERE id = :folderId")
+    suspend fun renameFolder(folderId: Long, newName: String)
+
+    @Query("UPDATE novels SET folderId = NULL WHERE folderId = :folderId")
+    suspend fun clearFolderFromNovels(folderId: Long)
+
+    @Query("DELETE FROM folders WHERE id = :folderId")
+    suspend fun deleteFolderById(folderId: Long)
+
+    @Query("UPDATE novels SET folderId = :folderId WHERE id = :novelId")
+    suspend fun setNovelFolder(novelId: Long, folderId: Long?)
 }
