@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -80,16 +81,24 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
+    focusAiSettingsToken: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs = uiState.preferences
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     var showClearCacheConfirm by rememberSaveable { mutableStateOf(false) }
     var includeBodiesInBackup by rememberSaveable { mutableStateOf(true) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(focusAiSettingsToken) {
+        if (focusAiSettingsToken > 0) {
+            listState.animateScrollToItem(index = 1)
+        }
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage ?: return@LaunchedEffect
@@ -149,6 +158,7 @@ fun SettingsScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 720.dp),
@@ -275,6 +285,18 @@ fun SettingsScreen(
                             tag = "settings_keep_screen_switch"
                         )
                     }
+                }
+
+                // AI Recommendation API Settings section (local-only, never exported in backups)
+                item(key = "ai_api_section") {
+                    AiSettingsSection(
+                        savedSettings = uiState.aiSettings,
+                        testState = uiState.aiTestState,
+                        onSaveSettings = viewModel::saveAiSettings,
+                        onTestConnection = viewModel::testAiConnection,
+                        onClearApiKey = viewModel::clearAiApiKey,
+                        onClearTestState = viewModel::clearAiTestState
+                    )
                 }
 
                 // Storage & Backup section

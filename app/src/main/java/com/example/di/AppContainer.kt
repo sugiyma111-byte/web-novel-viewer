@@ -1,6 +1,10 @@
 package com.example.di
 
 import android.content.Context
+import com.example.data.ai.AiLlmClient
+import com.example.data.ai.AiSettingsRepository
+import com.example.data.ai.NarouOfficialApiClient
+import com.example.data.ai.RecommendationRepository
 import com.example.data.local.AppDatabase
 import com.example.data.network.NovelHttpClient
 import com.example.data.preferences.ReaderPreferencesRepository
@@ -10,6 +14,8 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val database: AppDatabase by lazy { AppDatabase.getInstance(appContext) }
     private val httpClient: NovelHttpClient by lazy { NovelHttpClient() }
+    private val aiLlmClient: AiLlmClient by lazy { AiLlmClient() }
+    private val narouOfficialApiClient: NarouOfficialApiClient by lazy { NarouOfficialApiClient() }
 
     val novelRepository: NovelRepository by lazy {
         NovelRepository(database.novelDao(), httpClient)
@@ -17,5 +23,17 @@ class AppContainer(context: Context) {
 
     val preferencesRepository: ReaderPreferencesRepository by lazy {
         ReaderPreferencesRepository(appContext)
+    }
+
+    val aiSettingsRepository: AiSettingsRepository by lazy {
+        AiSettingsRepository(appContext)
+    }
+
+    val recommendationRepository: RecommendationRepository by lazy {
+        RecommendationRepository(
+            aiLlmClient = aiLlmClient,
+            narouApiClient = narouOfficialApiClient,
+            aiSettingsRepository = aiSettingsRepository
+        )
     }
 }

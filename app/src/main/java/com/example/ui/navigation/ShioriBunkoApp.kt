@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Settings
@@ -24,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -48,11 +51,14 @@ import com.example.ui.library.LibraryScreen
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.reader.ReaderScreen
 import com.example.ui.reader.ReaderViewModel
+import com.example.ui.recommend.RecommendationScreen
+import com.example.ui.recommend.RecommendationViewModel
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
 
 object Routes {
     const val LIBRARY = "library"
+    const val RECOMMEND = "recommend"
     const val BROWSER = "browser"
     const val SETTINGS = "settings"
     const val DETAIL = "detail/{novelId}"
@@ -71,6 +77,7 @@ private data class TopLevelTab(
 
 private val topLevelTabs = listOf(
     TopLevelTab(Routes.LIBRARY, "本棚", Icons.Rounded.AutoStories, Icons.Outlined.AutoStories),
+    TopLevelTab(Routes.RECOMMEND, "おすすめ", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
     TopLevelTab(Routes.BROWSER, "探す", Icons.Rounded.Explore, Icons.Outlined.Explore),
     TopLevelTab(Routes.SETTINGS, "設定", Icons.Rounded.Settings, Icons.Outlined.Settings)
 )
@@ -88,17 +95,27 @@ fun ShioriBunkoApp(
     val libraryViewModel: LibraryViewModel = viewModel(
         factory = LibraryViewModel.factory(container.novelRepository)
     )
+    val recommendationViewModel: RecommendationViewModel = viewModel(
+        factory = RecommendationViewModel.factory(
+            novelRepository = container.novelRepository,
+            recommendationRepository = container.recommendationRepository
+        )
+    )
     val browserViewModel: BrowserViewModel = viewModel(
         factory = BrowserViewModel.factory(container.novelRepository)
     )
     val settingsViewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(
-            container.novelRepository,
-            container.preferencesRepository
+            novelRepository = container.novelRepository,
+            preferencesRepository = container.preferencesRepository,
+            aiSettingsRepository = container.aiSettingsRepository,
+            recommendationRepository = container.recommendationRepository
         )
     )
 
     var browserTargetUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var browserNavTrigger by rememberSaveable { mutableIntStateOf(0) }
+    var focusAiSettingsToken by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(sharedText) {
         if (!sharedText.isNullOrBlank()) {
@@ -113,6 +130,7 @@ fun ShioriBunkoApp(
     }
 
     val showTopLevelNavigation = currentRoute == Routes.LIBRARY ||
+        currentRoute == Routes.RECOMMEND ||
         currentRoute == Routes.BROWSER ||
         currentRoute == Routes.SETTINGS
 
@@ -128,7 +146,13 @@ fun ShioriBunkoApp(
 
     fun openUrlInBrowser(url: String) {
         browserTargetUrl = url
+        browserNavTrigger++
         navigateToTab(Routes.BROWSER)
+    }
+
+    fun openAiSettings() {
+        focusAiSettingsToken++
+        navigateToTab(Routes.SETTINGS)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -161,11 +185,15 @@ fun ShioriBunkoApp(
                     navController = navController,
                     container = container,
                     libraryViewModel = libraryViewModel,
+                    recommendationViewModel = recommendationViewModel,
                     browserViewModel = browserViewModel,
                     settingsViewModel = settingsViewModel,
                     browserTargetUrl = browserTargetUrl,
+                    browserNavTrigger = browserNavTrigger,
+                    focusAiSettingsToken = focusAiSettingsToken,
                     onOpenBrowser = { navigateToTab(Routes.BROWSER) },
                     onOpenUrlInBrowser = ::openUrlInBrowser,
+                    onOpenAiSettings = ::openAiSettings,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -202,11 +230,15 @@ fun ShioriBunkoApp(
                     navController = navController,
                     container = container,
                     libraryViewModel = libraryViewModel,
+                    recommendationViewModel = recommendationViewModel,
                     browserViewModel = browserViewModel,
                     settingsViewModel = settingsViewModel,
                     browserTargetUrl = browserTargetUrl,
+                    browserNavTrigger = browserNavTrigger,
+                    focusAiSettingsToken = focusAiSettingsToken,
                     onOpenBrowser = { navigateToTab(Routes.BROWSER) },
                     onOpenUrlInBrowser = ::openUrlInBrowser,
+                    onOpenAiSettings = ::openAiSettings,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
@@ -221,11 +253,15 @@ private fun ShioriNavHost(
     navController: androidx.navigation.NavHostController,
     container: AppContainer,
     libraryViewModel: LibraryViewModel,
+    recommendationViewModel: RecommendationViewModel,
     browserViewModel: BrowserViewModel,
     settingsViewModel: SettingsViewModel,
     browserTargetUrl: String?,
+    browserNavTrigger: Int,
+    focusAiSettingsToken: Int,
     onOpenBrowser: () -> Unit,
     onOpenUrlInBrowser: (String) -> Unit,
+    onOpenAiSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     NavHost(
@@ -246,10 +282,22 @@ private fun ShioriNavHost(
             )
         }
 
+        composable(Routes.RECOMMEND) {
+            RecommendationScreen(
+                viewModel = recommendationViewModel,
+                onOpenAiSettings = onOpenAiSettings,
+                onOpenUrlInBrowser = onOpenUrlInBrowser,
+                onOpenNovelDetail = { novelId ->
+                    navController.navigate(Routes.detail(novelId))
+                }
+            )
+        }
+
         composable(Routes.BROWSER) {
             BrowserScreen(
                 viewModel = browserViewModel,
                 initialUrl = browserTargetUrl,
+                navigationTrigger = browserNavTrigger,
                 onOpenNovelDetail = { novelId ->
                     navController.navigate(Routes.detail(novelId))
                 }
@@ -257,7 +305,10 @@ private fun ShioriNavHost(
         }
 
         composable(Routes.SETTINGS) {
-            SettingsScreen(viewModel = settingsViewModel)
+            SettingsScreen(
+                viewModel = settingsViewModel,
+                focusAiSettingsToken = focusAiSettingsToken
+            )
         }
 
         composable(

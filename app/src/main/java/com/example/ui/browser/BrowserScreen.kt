@@ -80,6 +80,7 @@ import java.net.URLEncoder
 fun BrowserScreen(
     viewModel: BrowserViewModel,
     initialUrl: String? = null,
+    navigationTrigger: Int = 0,
     onOpenNovelDetail: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -93,10 +94,12 @@ fun BrowserScreen(
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
 
-    LaunchedEffect(initialUrl) {
-        if (!initialUrl.isNullOrBlank() && initialUrl != webViewRef?.url) {
+    LaunchedEffect(initialUrl, navigationTrigger) {
+        if (!initialUrl.isNullOrBlank()) {
             addressText = initialUrl
-            webViewRef?.loadUrl(initialUrl)
+            if (initialUrl != webViewRef?.url) {
+                webViewRef?.loadUrl(initialUrl)
+            }
         }
     }
 

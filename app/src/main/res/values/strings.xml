@@ -3,6 +3,7 @@
 
     <!-- Navigation -->
     <string name="nav_library">本棚</string>
+    <string name="nav_recommend">おすすめ</string>
     <string name="nav_browser">探す</string>
     <string name="nav_settings">設定</string>
 
@@ -63,8 +64,13 @@
     <string name="browser_open_saved">保存済みの作品を開く</string>
     <string name="browser_url_placeholder">URLまたは検索語を入力</string>
 
+    <!-- Recommend -->
+    <string name="recommend_title">AIおすすめ</string>
+
     <!-- Settings -->
     <string name="settings_title">設定</string>
+    <string name="settings_ai_title">AIおすすめ連携（API設定）</string>
+    <string name="settings_ai_subtitle">ご自身の Gemini API または OpenAI互換API キーを登録すると、本棚の傾向からおすすめのWeb小説を提案できます。</string>
     <string name="settings_theme_title">紙面テーマ</string>
     <string name="settings_theme_kinari">生成り（文庫紙）</string>
     <string name="settings_theme_white">白紙</string>
