@@ -1,5 +1,5 @@
 {
-  "name": "しおり文庫",
+  "name": "ウェブ小説ビューアー",
   "description": "小説家になろう・ハーメルン・カクヨムの作品をオフライン保存して紙の文庫本のような画面で読めるWeb小説ビューアー",
   "requestFramePermissions": [],
   "majorCapabilities": [

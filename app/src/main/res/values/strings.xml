@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">しおり文庫</string>
+    <string name="app_name">ウェブ小説ビューアー</string>
 
     <!-- Navigation -->
     <string name="nav_library">本棚</string>
@@ -12,7 +12,7 @@
     <string name="site_kakuyomu">カクヨム</string>
 
     <!-- Library -->
-    <string name="library_title">しおり文庫</string>
+    <string name="library_title">ウェブ小説ビューアー</string>
     <string name="library_search_placeholder">作品名・作者名で検索</string>
     <string name="library_add_novel">URLから作品を追加</string>
     <string name="library_check_updates">更新チェック</string>
@@ -76,5 +76,5 @@
     <string name="settings_export_backup">本棚をJSONで書き出す</string>
     <string name="settings_import_backup">バックアップから復元する</string>
     <string name="settings_about_title">アプリについて・免責事項</string>
-    <string name="settings_disclaimer">しおり文庫は、個人がオフラインで快適にWeb小説を読むための非公式ビューアーです。小説家になろう・ハーメルン・カクヨム等の各運営会社とは一切関係ありません。各作品の著作権は著作者に帰属します。サーバーへの負荷を抑えるため、連続取得時には待機時間を設けています。</string>
+    <string name="settings_disclaimer">ウェブ小説ビューアーは、個人がオフラインで快適にWeb小説を読むための非公式ビューアーです。小説家になろう・ハーメルン・カクヨム等の各運営会社とは一切関係ありません。各作品の著作権は著作者に帰属します。サーバーへの負荷を抑えるため、連続取得時には待機時間を設けています。</string>
 </resources>

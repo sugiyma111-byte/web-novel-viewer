@@ -310,7 +310,7 @@ fun SettingsScreen(
                             OutlinedButton(
                                 onClick = {
                                     val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                                    exportLauncher.launch("shiori_bunko_backup_$stamp.json")
+                                    exportLauncher.launch("webnovel_viewer_backup_$stamp.json")
                                 },
                                 enabled = !uiState.isBusy,
                                 shape = RoundedCornerShape(12.dp),
@@ -366,7 +366,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "しおり文庫  Version ${BuildConfig.VERSION_NAME}",
+                                text = "${stringResource(R.string.app_name)}  Version ${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.titleSmall
                             )
                         }

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "ShioriBunko"
+rootProject.name = "WebNovelViewer"
 
 include(":app")

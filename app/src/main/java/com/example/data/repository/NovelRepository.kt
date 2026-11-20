@@ -524,8 +524,8 @@ class NovelRepository(
     ): BackupRestoreSummary = withContext(Dispatchers.IO) {
         val root = JSONObject(jsonText)
         val appName = root.optString("app", "")
-        if (appName.isNotEmpty() && appName != "ShioriBunko") {
-            throw IllegalArgumentException("しおり文庫のバックアップファイルではありません。")
+        if (appName.isNotEmpty() && appName != "ShioriBunko" && appName != "WebNovelViewer") {
+            throw IllegalArgumentException("このアプリのバックアップファイルではありません。")
         }
         if (!root.has("novels") && !root.has("preferences")) {
             throw IllegalArgumentException("復元可能なデータが見つかりませんでした。")
