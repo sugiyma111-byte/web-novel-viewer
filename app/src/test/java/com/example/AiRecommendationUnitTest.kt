@@ -181,4 +181,51 @@ class AiRecommendationUnitTest {
             RecommendationRepository.normalizeTitle("星屑の物語")
         )
     }
+
+    @Test
+    fun llmClient_filtersGeminiThoughtPartsAndParsesOpenAiFormats() {
+        val geminiThinkingBody = """
+            {
+              "candidates": [{
+                "content": {
+                  "parts": [
+                    {"text": "内部思考プロセス...", "thought": true},
+                    {"text": "{\"tasteSummary\":\"OK\"}"}
+                  ]
+                }
+              }]
+            }
+        """.trimIndent()
+        assertEquals("{\"tasteSummary\":\"OK\"}", AiLlmClient.extractGeminiResponseText(geminiThinkingBody))
+
+        val openAiChatBody = """
+            {
+              "choices": [{
+                "message": {
+                  "content": "OK"
+                }
+              }]
+            }
+        """.trimIndent()
+        assertEquals("OK", AiLlmClient.extractOpenAiChatText(openAiChatBody))
+
+        val openAiResponsesBody = """
+            {
+              "output": [{
+                "type": "message",
+                "content": [{
+                  "type": "output_text",
+                  "text": "{\"picks\":[]}"
+                }]
+              }]
+            }
+        """.trimIndent()
+        assertEquals("{\"picks\":[]}", AiLlmClient.extractOpenAiResponsesText(openAiResponsesBody))
+
+        assertTrue(
+            AiLlmClient.shouldFallbackToResponsesApi(
+                """{"error":{"message":"This model is only supported in v1/responses and not in v1/chat/completions."}}"""
+            )
+        )
+    }
 }

@@ -324,6 +324,14 @@ fun BrowserScreen(
                             webViewRef = this
                             loadUrl(initialUrl ?: uiState.currentUrl)
                         }
+                    },
+                    onRelease = { webView ->
+                        webView.stopLoading()
+                        webView.webChromeClient = null
+                        webView.destroy()
+                        if (webViewRef === webView) {
+                            webViewRef = null
+                        }
                     }
                 )
 

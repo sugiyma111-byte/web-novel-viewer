@@ -170,7 +170,9 @@ fun AiSettingsSection(
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
             ) {
                 AiProvider.entries.forEach { provider ->
                     FilterChip(
@@ -270,29 +272,25 @@ fun AiSettingsSection(
                     .testTag("settings_ai_model_input")
             )
 
-            androidx.compose.animation.AnimatedVisibility(
-                visible = selectedProvider == AiProvider.OPENAI_COMPATIBLE
-            ) {
-                Column {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = baseUrlInput,
-                        onValueChange = {
-                            baseUrlInput = it
-                            onClearTestState()
-                        },
-                        label = { Text("Base URL（OpenAI互換エンドポイント）") },
-                        placeholder = { Text(AiApiSettings.DEFAULT_OPENAI_BASE_URL) },
-                        supportingText = {
-                            Text("OpenAI公式のほか、OpenRouter・Groq等の互換URLも指定できます。")
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_ai_base_url_input")
-                    )
-                }
+            if (selectedProvider == AiProvider.OPENAI_COMPATIBLE) {
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = baseUrlInput,
+                    onValueChange = {
+                        baseUrlInput = it
+                        onClearTestState()
+                    },
+                    label = { Text("Base URL（OpenAI互換エンドポイント）") },
+                    placeholder = { Text(AiApiSettings.DEFAULT_OPENAI_BASE_URL) },
+                    supportingText = {
+                        Text("OpenAI公式のほか、OpenRouter・Groq等の互換URLも指定できます。")
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_ai_base_url_input")
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
