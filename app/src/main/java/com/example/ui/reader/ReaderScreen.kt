@@ -141,10 +141,13 @@ fun ReaderScreen(
         }
     }
 
-    // Save scroll progress as the user reads
+    // Save scroll progress as the user reads (only after initial scroll position for this episode is restored)
     @Suppress("OPT_IN_USAGE")
-    LaunchedEffect(episode?.episodeNumber, listState) {
-        if (episode == null || !episode.isDownloaded) return@LaunchedEffect
+    LaunchedEffect(episode?.episodeNumber, episode?.isDownloaded, restoredForEpisodeNumber, listState) {
+        if (episode == null || !episode.isDownloaded || restoredForEpisodeNumber != episode.episodeNumber) {
+            return@LaunchedEffect
+        }
+        val trackedEpisodeNumber = episode.episodeNumber
         snapshotFlow {
             val layoutInfo = listState.layoutInfo
             val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -158,18 +161,21 @@ fun ReaderScreen(
             .distinctUntilChanged()
             .debounce(450L)
             .collect { (index, offset, reachedEnd) ->
-                viewModel.saveScrollProgress(index, offset, reachedEnd)
+                viewModel.saveScrollProgress(trackedEpisodeNumber, index, offset, reachedEnd)
             }
     }
 
-    // Also persist on leaving the screen
-    DisposableEffect(episode?.episodeNumber) {
+    // Also persist on leaving the episode or screen (bound explicitly to the disposed episodeNumber)
+    DisposableEffect(episode?.episodeNumber, episode?.isDownloaded) {
+        val disposedEpisodeNumber = episode?.episodeNumber
+        val wasDownloaded = episode?.isDownloaded == true
         onDispose {
-            if (episode != null && episode.isDownloaded) {
+            if (disposedEpisodeNumber != null && wasDownloaded && restoredForEpisodeNumber == disposedEpisodeNumber) {
                 val layoutInfo = listState.layoutInfo
                 val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
                 val totalItems = layoutInfo.totalItemsCount
                 viewModel.saveScrollProgress(
+                    episodeNumber = disposedEpisodeNumber,
                     itemIndex = listState.firstVisibleItemIndex,
                     itemOffset = listState.firstVisibleItemScrollOffset,
                     reachedEnd = totalItems > 0 && lastVisible >= totalItems - 2
@@ -396,6 +402,7 @@ fun ReaderScreen(
                                 Button(
                                     onClick = {
                                         viewModel.saveScrollProgress(
+                                            episodeNumber = episode.episodeNumber,
                                             itemIndex = listState.firstVisibleItemIndex,
                                             itemOffset = listState.firstVisibleItemScrollOffset,
                                             reachedEnd = true
@@ -810,7 +817,7 @@ private fun ReaderTocSheetContent(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
-            items(episodes, key = { it.id }) { ep ->
+            items(episodes, key = { "${it.remoteId}_${it.episodeNumber}" }) { ep ->
                 val isCurrent = ep.episodeNumber == currentEpisodeNumber
                 Surface(
                     shape = RoundedCornerShape(10.dp),

@@ -201,7 +201,12 @@ fun NovelDetailScreen(
                         onSelectStatus = viewModel::setReadingStatus,
                         onChangeFolder = { showMoveFolderDialog = true },
                         onContinueReading = {
-                            val epNum = if (novel.lastReadEpisodeNumber > 0) novel.lastReadEpisodeNumber else 1
+                            val maxEp = novel.totalEpisodes.coerceAtLeast(1)
+                            val epNum = if (novel.lastReadEpisodeNumber > 0) {
+                                novel.lastReadEpisodeNumber.coerceIn(1, maxEp)
+                            } else {
+                                1
+                            }
                             onOpenReader(novel.id, epNum)
                         }
                     )
@@ -277,7 +282,11 @@ fun NovelDetailScreen(
                         DownloadProgressBanner(
                             progress = progress,
                             onCancel = viewModel::cancelDownload,
-                            onDismissError = viewModel::clearDownloadError
+                            onDismissError = viewModel::clearDownloadError,
+                            onRetry = {
+                                viewModel.clearDownloadError()
+                                viewModel.downloadMissingEpisodes()
+                            }
                         )
                     }
                 }
@@ -357,7 +366,7 @@ fun NovelDetailScreen(
                 // Episodes list with chapter headings
                 itemsIndexed(
                     items = uiState.episodes,
-                    key = { _, ep -> ep.id }
+                    key = { _, ep -> "${ep.remoteId}_${ep.episodeNumber}" }
                 ) { index, episode ->
                     val prevChapter = uiState.episodes.getOrNull(index - 1)?.chapterTitle.orEmpty()
                     val showChapterHeader = episode.chapterTitle.isNotBlank() && episode.chapterTitle != prevChapter

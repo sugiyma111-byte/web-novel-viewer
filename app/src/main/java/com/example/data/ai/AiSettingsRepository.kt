@@ -3,6 +3,7 @@ package com.example.data.ai
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -54,6 +55,7 @@ enum class AiProvider(
 }
 
 data class AiApiSettings(
+    val isFeatureEnabled: Boolean = false,
     val provider: AiProvider = AiProvider.GEMINI,
     val apiKey: String = "",
     val modelName: String = AiProvider.GEMINI.defaultModel,
@@ -124,6 +126,7 @@ private val Context.aiSettingsDataStore: DataStore<Preferences> by preferencesDa
 class AiSettingsRepository(private val context: Context) {
 
     private object Keys {
+        val IS_FEATURE_ENABLED = booleanPreferencesKey("ai_feature_enabled")
         val PROVIDER = stringPreferencesKey("ai_provider")
         val ENCRYPTED_API_KEY = stringPreferencesKey("ai_api_key_enc")
         val MODEL_NAME = stringPreferencesKey("ai_model_name")
@@ -132,6 +135,7 @@ class AiSettingsRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<AiApiSettings> = context.aiSettingsDataStore.data.map { prefs ->
+        val isFeatureEnabled = prefs[Keys.IS_FEATURE_ENABLED] ?: false
         val provider = AiProvider.fromId(prefs[Keys.PROVIDER])
         val encrypted = prefs[Keys.ENCRYPTED_API_KEY].orEmpty()
         val decryptedKey = ApiKeyCipher.decrypt(encrypted)
@@ -140,6 +144,7 @@ class AiSettingsRepository(private val context: Context) {
             .ifBlank { AiApiSettings.DEFAULT_OPENAI_BASE_URL }
 
         AiApiSettings(
+            isFeatureEnabled = isFeatureEnabled,
             provider = provider,
             apiKey = decryptedKey,
             modelName = storedModel,
@@ -154,6 +159,12 @@ class AiSettingsRepository(private val context: Context) {
 
     suspend fun getCurrentSettings(): AiApiSettings = settingsFlow.first()
 
+    suspend fun setFeatureEnabled(enabled: Boolean) {
+        context.aiSettingsDataStore.edit { prefs ->
+            prefs[Keys.IS_FEATURE_ENABLED] = enabled
+        }
+    }
+
     suspend fun saveSettings(settings: AiApiSettings) {
         val trimmedKey = settings.apiKey.trim()
         val encrypted = if (trimmedKey.isBlank()) "" else ApiKeyCipher.encrypt(trimmedKey)
@@ -161,6 +172,7 @@ class AiSettingsRepository(private val context: Context) {
         val baseUrl = settings.effectiveOpenAiBaseUrl
 
         context.aiSettingsDataStore.edit { prefs ->
+            prefs[Keys.IS_FEATURE_ENABLED] = settings.isFeatureEnabled
             prefs[Keys.PROVIDER] = settings.provider.id
             prefs[Keys.ENCRYPTED_API_KEY] = encrypted
             prefs[Keys.MODEL_NAME] = model

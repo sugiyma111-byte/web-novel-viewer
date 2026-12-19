@@ -10,7 +10,9 @@ import com.example.data.preferences.ReaderFontStyle
 import com.example.data.preferences.ReaderPreferences
 import com.example.data.preferences.ReaderPreferencesRepository
 import com.example.data.repository.NovelRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +47,7 @@ class ReaderViewModel(
     private val _currentEpisodeNumber = MutableStateFlow(initialEpisodeNumber.coerceAtLeast(1))
     private val _isLoadingEpisode = MutableStateFlow(false)
     private val _errorMessage = MutableStateFlow<String?>(null)
+    private var loadEpisodeJob: Job? = null
 
     private val currentEpisodeFlow = _currentEpisodeNumber.flatMapLatest { epNum ->
         repository.observeEpisode(novelId, epNum)
@@ -113,16 +116,18 @@ class ReaderViewModel(
     }
 
     private fun ensureCurrentEpisodeLoaded(episodeNumber: Int, forceFetch: Boolean = false) {
-        viewModelScope.launch {
+        loadEpisodeJob?.cancel()
+        loadEpisodeJob = viewModelScope.launch {
             _errorMessage.value = null
-            // Give Room a moment or check directly by loading episode via repository
-            val current = uiState.value.allEpisodes.firstOrNull { it.episodeNumber == episodeNumber }
-            if (!forceFetch && current != null && current.isDownloaded && current.body.isNotBlank()) {
+            // Read directly from Room so already-downloaded episodes open offline immediately
+            val cached = repository.getEpisodeOnce(novelId, episodeNumber)
+            if (!forceFetch && cached != null && cached.isDownloaded && cached.body.isNotBlank()) {
+                _isLoadingEpisode.value = false
                 repository.saveReadingPosition(
                     novelId = novelId,
                     episodeNumber = episodeNumber,
-                    itemIndex = current.scrollItemIndex,
-                    itemOffset = current.scrollItemOffset,
+                    itemIndex = cached.scrollItemIndex,
+                    itemOffset = cached.scrollItemOffset,
                     markAsRead = false
                 )
                 return@launch
@@ -131,31 +136,43 @@ class ReaderViewModel(
             _isLoadingEpisode.value = true
             try {
                 val loaded = repository.downloadSingleEpisode(novelId, episodeNumber)
-                repository.saveReadingPosition(
-                    novelId = novelId,
-                    episodeNumber = episodeNumber,
-                    itemIndex = loaded.scrollItemIndex,
-                    itemOffset = loaded.scrollItemOffset,
-                    markAsRead = false
-                )
+                if (_currentEpisodeNumber.value == episodeNumber) {
+                    repository.saveReadingPosition(
+                        novelId = novelId,
+                        episodeNumber = episodeNumber,
+                        itemIndex = loaded.scrollItemIndex,
+                        itemOffset = loaded.scrollItemOffset,
+                        markAsRead = false
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                // Only show error if we don't already have cached text
-                val fallback = uiState.value.currentEpisode
-                if (fallback == null || !fallback.isDownloaded || fallback.body.isBlank()) {
-                    _errorMessage.value = e.message ?: "本文の読み込みに失敗しました。"
+                if (_currentEpisodeNumber.value == episodeNumber) {
+                    val fallback = repository.getEpisodeOnce(novelId, episodeNumber)
+                    if (fallback == null || !fallback.isDownloaded || fallback.body.isBlank()) {
+                        _errorMessage.value = e.message ?: "本文の読み込みに失敗しました。"
+                    }
                 }
             } finally {
-                _isLoadingEpisode.value = false
+                if (_currentEpisodeNumber.value == episodeNumber) {
+                    _isLoadingEpisode.value = false
+                }
             }
         }
     }
 
-    fun saveScrollProgress(itemIndex: Int, itemOffset: Int, reachedEnd: Boolean) {
-        val epNum = _currentEpisodeNumber.value
+    fun saveScrollProgress(
+        episodeNumber: Int,
+        itemIndex: Int,
+        itemOffset: Int,
+        reachedEnd: Boolean
+    ) {
+        if (episodeNumber < 1) return
         viewModelScope.launch {
             repository.saveReadingPosition(
                 novelId = novelId,
-                episodeNumber = epNum,
+                episodeNumber = episodeNumber,
                 itemIndex = itemIndex,
                 itemOffset = itemOffset,
                 markAsRead = reachedEnd

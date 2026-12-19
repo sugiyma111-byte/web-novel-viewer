@@ -10,11 +10,11 @@ object NovelUrlParser {
         RegexOption.IGNORE_CASE
     )
     private val hamelnRegex = Regex(
-        """^https?://(?:www\.|h\.)?syosetu\.org/novel/(\d+)/?(?:(\d+)\.html)?(?:[?#].*)?$""",
+        """^https?://(?:www\.|h\.)?syosetu\.org/novel/(\d+)/?(?:index\.html|(\d+)\.html)?(?:[?#].*)?$""",
         RegexOption.IGNORE_CASE
     )
     private val kakuyomuRegex = Regex(
-        """^https?://kakuyomu\.jp/works/(\d+)(?:/episodes/(\d+))?/?(?:[?#].*)?$""",
+        """^https?://(?:www\.)?kakuyomu\.jp/works/(\d+)(?:/episodes/(\d+))?/?(?:[?#].*)?$""",
         RegexOption.IGNORE_CASE
     )
 

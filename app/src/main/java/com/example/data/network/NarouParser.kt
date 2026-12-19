@@ -92,8 +92,11 @@ class NarouParser(private val httpClient: NovelHttpClient) {
         // Handle paginated Narou TOC (?p=2, ?p=3, ...)
         var pageDoc = firstDoc
         var pagesFetched = 1
-        while (pagesFetched < 40) {
-            val nextHref = pageDoc.selectFirst("a.c-pager__item--next[href]")?.absUrl("href")
+        while (pagesFetched < 100) {
+            val nextHref = (
+                pageDoc.selectFirst("a.c-pager__item--next[href]")
+                    ?: pageDoc.selectFirst(".novelview_pager-next a[href], a.novelview_pager-next[href]")
+                )?.absUrl("href")
                 ?.ifBlank { null }
                 ?: break
             if (nextHref == pageDoc.location()) break

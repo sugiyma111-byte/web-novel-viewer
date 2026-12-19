@@ -96,7 +96,7 @@ fun SettingsScreen(
 
     LaunchedEffect(focusAiSettingsToken) {
         if (focusAiSettingsToken > 0) {
-            listState.animateScrollToItem(index = 1)
+            listState.animateScrollToItem(index = 3)
         }
     }
 
@@ -287,15 +287,18 @@ fun SettingsScreen(
                     }
                 }
 
-                // AI Recommendation API Settings section (local-only, never exported in backups)
-                item(key = "ai_api_section") {
-                    AiSettingsSection(
-                        savedSettings = uiState.aiSettings,
-                        testState = uiState.aiTestState,
-                        onSaveSettings = viewModel::saveAiSettings,
-                        onTestConnection = viewModel::testAiConnection,
-                        onClearApiKey = viewModel::clearAiApiKey,
-                        onClearTestState = viewModel::clearAiTestState
+                // Automatic new-episode update notification section
+                item(key = "notification_section") {
+                    UpdateNotificationSettingsSection(
+                        settings = uiState.notificationSettings,
+                        totalNovels = uiState.totalNovels,
+                        isCheckingNow = uiState.isCheckingUpdatesNow,
+                        onToggleEnabled = viewModel::setUpdateNotificationEnabled,
+                        onSelectIntervalHours = viewModel::setUpdateIntervalHours,
+                        onSelectTargetScope = viewModel::setUpdateTargetScope,
+                        onToggleWifiOnly = viewModel::setUpdateWifiOnly,
+                        onToggleAutoDownload = viewModel::setUpdateAutoDownload,
+                        onCheckNow = viewModel::runManualUpdateCheckNow
                     )
                 }
 
@@ -372,6 +375,19 @@ fun SettingsScreen(
                             Text("保存済みの本文キャッシュのみ削除")
                         }
                     }
+                }
+
+                // AI Recommendation Feature (OFF by default; opt-in toggle reveals API settings & Recommend tab)
+                item(key = "ai_api_section") {
+                    AiSettingsSection(
+                        savedSettings = uiState.aiSettings,
+                        testState = uiState.aiTestState,
+                        onToggleFeatureEnabled = viewModel::setAiFeatureEnabled,
+                        onSaveSettings = viewModel::saveAiSettings,
+                        onTestConnection = viewModel::testAiConnection,
+                        onClearApiKey = viewModel::clearAiApiKey,
+                        onClearTestState = viewModel::clearAiTestState
+                    )
                 }
 
                 // About & Disclaimer (Google Play compliance)

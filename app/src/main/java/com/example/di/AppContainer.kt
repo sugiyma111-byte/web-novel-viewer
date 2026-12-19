@@ -7,8 +7,13 @@ import com.example.data.ai.NarouOfficialApiClient
 import com.example.data.ai.RecommendationRepository
 import com.example.data.local.AppDatabase
 import com.example.data.network.NovelHttpClient
+import com.example.data.notification.UpdateCheckScheduler
+import com.example.data.notification.UpdateNotificationHelper
+import com.example.data.notification.UpdateNotificationSettings
+import com.example.data.notification.UpdateNotificationSettingsRepository
 import com.example.data.preferences.ReaderPreferencesRepository
 import com.example.data.repository.NovelRepository
+import com.example.data.repository.UpdatedNovelInfo
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -29,11 +34,34 @@ class AppContainer(context: Context) {
         AiSettingsRepository(appContext)
     }
 
+    val updateNotificationSettingsRepository: UpdateNotificationSettingsRepository by lazy {
+        UpdateNotificationSettingsRepository(appContext)
+    }
+
     val recommendationRepository: RecommendationRepository by lazy {
         RecommendationRepository(
             aiLlmClient = aiLlmClient,
             narouApiClient = narouOfficialApiClient,
             aiSettingsRepository = aiSettingsRepository
         )
+    }
+
+    fun syncUpdateCheckSchedule(settings: UpdateNotificationSettings) {
+        UpdateCheckScheduler.syncSchedule(appContext, settings)
+    }
+
+    fun showUpdatesNotification(updatedNovels: List<UpdatedNovelInfo>): Boolean {
+        return UpdateNotificationHelper.showUpdatesNotification(appContext, updatedNovels)
+    }
+
+    companion object {
+        @Volatile
+        private var instance: AppContainer? = null
+
+        fun getInstance(context: Context): AppContainer {
+            return instance ?: synchronized(this) {
+                instance ?: AppContainer(context.applicationContext).also { instance = it }
+            }
+        }
     }
 }

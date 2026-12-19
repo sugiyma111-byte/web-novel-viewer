@@ -6,13 +6,16 @@ import com.example.data.local.NovelDao
 import com.example.data.local.NovelEntity
 import com.example.data.model.ReadingStatus
 import com.example.data.model.SiteType
+import com.example.data.network.EpisodeUnavailableException
 import com.example.data.network.HamelnParser
 import com.example.data.network.KakuyomuParser
 import com.example.data.network.NarouParser
 import com.example.data.network.NovelHttpClient
+import com.example.data.network.NovelHttpException
 import com.example.data.network.NovelUrlParser
 import com.example.data.network.ParsedEpisodeContent
 import com.example.data.network.ParsedWorkToc
+import com.example.data.notification.UpdateCheckTargetScope
 import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.ReaderFontStyle
 import com.example.data.preferences.ReaderPreferences
@@ -30,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.random.Random
 
 data class DownloadProgress(
     val novelId: Long,
@@ -37,6 +41,8 @@ data class DownloadProgress(
     val completedCount: Int,
     val totalTargetCount: Int,
     val currentEpisodeTitle: String = "",
+    val skippedCount: Int = 0,
+    val queuedNovelsCount: Int = 0,
     val errorMessage: String? = null
 )
 
@@ -48,11 +54,19 @@ data class AddNovelResult(
     val newEpisodesAdded: Int
 )
 
+data class UpdatedNovelInfo(
+    val novelId: Long,
+    val title: String,
+    val newEpisodesAdded: Int,
+    val totalEpisodes: Int
+)
+
 data class UpdateCheckSummary(
     val checkedCount: Int,
     val updatedNovelsCount: Int,
     val totalNewEpisodes: Int,
-    val failedCount: Int
+    val failedCount: Int,
+    val updatedNovels: List<UpdatedNovelInfo> = emptyList()
 )
 
 data class BackupRestoreSummary(
@@ -72,6 +86,9 @@ class NovelRepository(
     private val kakuyomuParser = KakuyomuParser(httpClient)
 
     private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val queueLock = Any()
+    private val downloadQueue = ArrayDeque<Long>()
+    private var activeDownloadNovelId: Long? = null
     private var activeDownloadJob: Job? = null
 
     private val _downloadProgress = MutableStateFlow<DownloadProgress?>(null)
@@ -87,6 +104,11 @@ class NovelRepository(
 
     fun observeEpisode(novelId: Long, episodeNumber: Int): Flow<EpisodeEntity?> =
         novelDao.observeEpisode(novelId, episodeNumber)
+
+    suspend fun getEpisodeOnce(novelId: Long, episodeNumber: Int): EpisodeEntity? =
+        withContext(Dispatchers.IO) {
+            novelDao.getEpisode(novelId, episodeNumber)
+        }
 
     suspend fun findNovelByUrl(rawUrl: String): NovelEntity? {
         val match = NovelUrlParser.parse(rawUrl) ?: return null
@@ -115,11 +137,13 @@ class NovelRepository(
 
         val novelId: Long
         val isNew: Boolean
-        val previousEpisodeCount: Int
+        val existingEpisodesByRemoteId: Map<String, EpisodeEntity>
+        val newAdded: Int
 
         if (existing == null) {
             isNew = true
-            previousEpisodeCount = 0
+            existingEpisodesByRemoteId = emptyMap()
+            newAdded = parsedToc.episodes.size
             novelId = novelDao.insertNovel(
                 NovelEntity(
                     siteType = parsedToc.siteType.id,
@@ -139,23 +163,25 @@ class NovelRepository(
         } else {
             isNew = false
             novelId = existing.id
-            previousEpisodeCount = existing.totalEpisodes
-            val hasNew = parsedToc.episodes.size > existing.totalEpisodes
+            existingEpisodesByRemoteId = novelDao.getEpisodesForNovelOnce(novelId)
+                .associateBy { it.remoteId }
+            val genuinelyNewCount = parsedToc.episodes.count { it.remoteId !in existingEpisodesByRemoteId }
+            newAdded = maxOf(genuinelyNewCount, (parsedToc.episodes.size - existing.totalEpisodes).coerceAtLeast(0))
+            val hasNew = newAdded > 0
+            val clampedLastRead = existing.lastReadEpisodeNumber.coerceAtMost(parsedToc.episodes.size)
             novelDao.updateNovel(
                 existing.copy(
                     title = parsedToc.title,
                     author = parsedToc.author,
                     synopsis = parsedToc.synopsis.ifBlank { existing.synopsis },
                     totalEpisodes = parsedToc.episodes.size,
+                    lastReadEpisodeNumber = clampedLastRead,
                     isShortStory = parsedToc.isShortStory,
                     hasNewUpdates = existing.hasNewUpdates || hasNew,
                     lastCheckedAt = now
                 )
             )
         }
-
-        val existingEpisodesByRemoteId = novelDao.getEpisodesForNovelOnce(novelId)
-            .associateBy { it.remoteId }
 
         val mergedEpisodes = parsedToc.episodes.map { parsedEp ->
             val old = existingEpisodesByRemoteId[parsedEp.remoteId]
@@ -165,7 +191,7 @@ class NovelRepository(
                 null
             }
             EpisodeEntity(
-                id = old?.id ?: 0L,
+                id = 0L,
                 novelId = novelId,
                 episodeNumber = parsedEp.episodeNumber,
                 remoteId = parsedEp.remoteId,
@@ -184,10 +210,9 @@ class NovelRepository(
             )
         }
 
-        novelDao.insertEpisodes(mergedEpisodes)
+        novelDao.replaceEpisodesForNovel(novelId, mergedEpisodes)
         refreshNovelCounts(novelId)
 
-        val newAdded = (parsedToc.episodes.size - previousEpisodeCount).coerceAtLeast(0)
         AddNovelResult(
             novelId = novelId,
             title = parsedToc.title,
@@ -234,68 +259,263 @@ class NovelRepository(
         }
 
     fun startDownloadMissingEpisodes(novelId: Long) {
-        activeDownloadJob?.cancel()
-        activeDownloadJob = downloadScope.launch {
-            val novel = novelDao.getNovelById(novelId) ?: return@launch
-            val siteType = SiteType.fromId(novel.siteType)
-            val missing = novelDao.getEpisodesForNovelOnce(novelId).filter { !it.isDownloaded }
-            if (missing.isEmpty()) {
-                _downloadProgress.value = null
-                return@launch
+        synchronized(queueLock) {
+            if (activeDownloadJob?.isActive == true) {
+                if (activeDownloadNovelId == novelId || downloadQueue.contains(novelId)) {
+                    return
+                }
+                downloadQueue.addLast(novelId)
+                _downloadProgress.value = _downloadProgress.value?.copy(
+                    queuedNovelsCount = downloadQueue.size
+                )
+                return
+            }
+            downloadQueue.remove(novelId)
+            downloadQueue.addLast(novelId)
+            activeDownloadJob = downloadScope.launch {
+                runDownloadQueueLoop()
+            }
+        }
+    }
+
+    private suspend fun runDownloadQueueLoop() {
+        while (true) {
+            val nextNovelId: Long
+            val remainingQueueCount: Int
+            synchronized(queueLock) {
+                if (downloadQueue.isEmpty()) {
+                    activeDownloadNovelId = null
+                    return
+                }
+                nextNovelId = downloadQueue.removeFirst()
+                activeDownloadNovelId = nextNovelId
+                remainingQueueCount = downloadQueue.size
             }
 
-            val total = missing.size
-            var completed = 0
-            try {
-                for (episode in missing) {
-                    _downloadProgress.value = DownloadProgress(
-                        novelId = novelId,
-                        novelTitle = novel.title,
-                        completedCount = completed,
-                        totalTargetCount = total,
-                        currentEpisodeTitle = episode.title
-                    )
-                    val content = fetchEpisodeContentBySite(
-                        siteType = siteType,
-                        episodeUrl = episode.url,
-                        referer = novel.url
-                    )
-                    if (content.body.isNotBlank()) {
-                        novelDao.saveEpisodeContent(
-                            novelId = novelId,
-                            episodeNumber = episode.episodeNumber,
-                            preface = content.preface,
-                            body = content.body,
-                            afterword = content.afterword,
-                            downloadedAt = System.currentTimeMillis()
-                        )
-                        completed++
-                        refreshNovelCounts(novelId)
-                    }
-                    // Polite delay between episode fetches to respect site servers
-                    if (completed < total) {
-                        delay(1100L)
-                    }
+            val shouldStopQueue = downloadMissingEpisodesForSingleNovel(
+                novelId = nextNovelId,
+                initialQueuedCount = remainingQueueCount
+            )
+            if (shouldStopQueue) {
+                synchronized(queueLock) {
+                    activeDownloadNovelId = null
                 }
-                _downloadProgress.value = null
-            } catch (e: CancellationException) {
-                _downloadProgress.value = null
-                throw e
-            } catch (e: Exception) {
+                return
+            }
+        }
+    }
+
+    /**
+     * Downloads all missing episodes for a single novel.
+     * Returns true if the error banner should remain visible (stopping auto-clear).
+     */
+    internal suspend fun downloadMissingEpisodesForSingleNovel(
+        novelId: Long,
+        initialQueuedCount: Int = 0,
+        delayProvider: suspend (Long) -> Unit = { delay(it) }
+    ): Boolean {
+        val novel = novelDao.getNovelById(novelId) ?: return false
+        val siteType = SiteType.fromId(novel.siteType)
+        val missing = novelDao.getEpisodesForNovelOnce(novelId).filter { !it.isDownloaded }
+        if (missing.isEmpty()) {
+            _downloadProgress.value = null
+            return false
+        }
+
+        val total = missing.size
+        var completed = 0
+        var skipped = 0
+        var consecutiveNetworkErrors = 0
+        var rateLimitHits = 0
+        var lastSkipReason: String? = null
+
+        try {
+            for ((index, episode) in missing.withIndex()) {
+                val queuedNow = synchronized(queueLock) { downloadQueue.size }
                 _downloadProgress.value = DownloadProgress(
                     novelId = novelId,
                     novelTitle = novel.title,
                     completedCount = completed,
                     totalTargetCount = total,
-                    errorMessage = e.message ?: "ダウンロード中にエラーが発生しました。"
+                    currentEpisodeTitle = episode.title,
+                    skippedCount = skipped,
+                    queuedNovelsCount = maxOf(queuedNow, initialQueuedCount.coerceAtMost(queuedNow))
                 )
+
+                var fetchedContent: ParsedEpisodeContent? = null
+                var episodeError: Exception? = null
+
+                // Up to 2 outer attempts per episode in case a site rate-limit cooldown recovers it
+                for (outerAttempt in 0 until 2) {
+                    try {
+                        fetchedContent = fetchEpisodeContentBySite(
+                            siteType = siteType,
+                            episodeUrl = episode.url,
+                            referer = novel.url
+                        )
+                        episodeError = null
+                        break
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: EpisodeUnavailableException) {
+                        episodeError = e
+                        break
+                    } catch (e: NovelHttpException) {
+                        episodeError = e
+                        if (e.statusCode == 429 && outerAttempt == 0) {
+                            rateLimitHits++
+                            val cooldownMs = (e.retryAfterMs ?: 12_000L).coerceIn(8_000L, 45_000L)
+                            _downloadProgress.value = DownloadProgress(
+                                novelId = novelId,
+                                novelTitle = novel.title,
+                                completedCount = completed,
+                                totalTargetCount = total,
+                                currentEpisodeTitle = "アクセス制限を回避するため待機中…（${episode.title}）",
+                                skippedCount = skipped,
+                                queuedNovelsCount = synchronized(queueLock) { downloadQueue.size }
+                            )
+                            delayProvider(cooldownMs)
+                            continue
+                        }
+                        break
+                    } catch (e: Exception) {
+                        episodeError = e
+                        if (outerAttempt == 0) {
+                            delayProvider(3_000L)
+                            continue
+                        }
+                        break
+                    }
+                }
+
+                when {
+                    fetchedContent != null && fetchedContent.body.isNotBlank() -> {
+                        novelDao.saveEpisodeContent(
+                            novelId = novelId,
+                            episodeNumber = episode.episodeNumber,
+                            preface = fetchedContent.preface,
+                            body = fetchedContent.body,
+                            afterword = fetchedContent.afterword,
+                            downloadedAt = System.currentTimeMillis()
+                        )
+                        completed++
+                        consecutiveNetworkErrors = 0
+                        refreshNovelCounts(novelId)
+                    }
+
+                    episodeError is EpisodeUnavailableException -> {
+                        skipped++
+                        consecutiveNetworkErrors = 0
+                        lastSkipReason = episodeError.message
+                    }
+
+                    episodeError is NovelHttpException && episodeError.statusCode == 404 -> {
+                        skipped++
+                        consecutiveNetworkErrors = 0
+                        lastSkipReason = "ページが見つかりません（404）"
+                    }
+
+                    episodeError is NovelHttpException && episodeError.statusCode == 403 -> {
+                        _downloadProgress.value = DownloadProgress(
+                            novelId = novelId,
+                            novelTitle = novel.title,
+                            completedCount = completed,
+                            totalTargetCount = total,
+                            skippedCount = skipped,
+                            queuedNovelsCount = synchronized(queueLock) { downloadQueue.size },
+                            errorMessage = episodeError.message
+                        )
+                        return true
+                    }
+
+                    episodeError != null -> {
+                        consecutiveNetworkErrors++
+                        skipped++
+                        lastSkipReason = episodeError.message ?: "通信エラー"
+                        if (consecutiveNetworkErrors >= 3) {
+                            val progressNote = if (completed > 0) "${completed}話まで保存済み。" else ""
+                            _downloadProgress.value = DownloadProgress(
+                                novelId = novelId,
+                                novelTitle = novel.title,
+                                completedCount = completed,
+                                totalTargetCount = total,
+                                skippedCount = skipped,
+                                queuedNovelsCount = synchronized(queueLock) { downloadQueue.size },
+                                errorMessage = "${progressNote}${lastSkipReason}"
+                            )
+                            return true
+                        }
+                        delayProvider(4_000L)
+                    }
+
+                    else -> {
+                        // Body was blank despite HTTP 200 and no explicit paywall marker
+                        skipped++
+                        lastSkipReason = "本文を抽出できなかった話があります"
+                    }
+                }
+
+                // Polite per-site pacing with jitter (Kakuyomu uses stricter WAF rate limiting)
+                if (index < missing.lastIndex) {
+                    val paceDelayMs = computeEpisodePacingDelayMs(siteType, rateLimitHits)
+                    delayProvider(paceDelayMs)
+                }
             }
+
+            if (skipped > 0) {
+                val reasonSuffix = lastSkipReason?.let { "（$it）" }.orEmpty()
+                val summaryMsg = if (completed > 0) {
+                    "${completed}話を保存しましたが、${skipped}話は取得できませんでした$reasonSuffix"
+                } else {
+                    "${skipped}話の本文を取得できませんでした$reasonSuffix"
+                }
+                _downloadProgress.value = DownloadProgress(
+                    novelId = novelId,
+                    novelTitle = novel.title,
+                    completedCount = completed,
+                    totalTargetCount = total,
+                    skippedCount = skipped,
+                    queuedNovelsCount = synchronized(queueLock) { downloadQueue.size },
+                    errorMessage = summaryMsg
+                )
+                return true
+            }
+
+            _downloadProgress.value = null
+            return false
+        } catch (e: CancellationException) {
+            _downloadProgress.value = null
+            throw e
+        } catch (e: Exception) {
+            _downloadProgress.value = DownloadProgress(
+                novelId = novelId,
+                novelTitle = novel.title,
+                completedCount = completed,
+                totalTargetCount = total,
+                skippedCount = skipped,
+                queuedNovelsCount = synchronized(queueLock) { downloadQueue.size },
+                errorMessage = e.message ?: "ダウンロード中にエラーが発生しました。"
+            )
+            return true
         }
     }
 
+    private fun computeEpisodePacingDelayMs(siteType: SiteType, rateLimitHits: Int): Long {
+        val (minMs, maxMs) = when (siteType) {
+            SiteType.KAKUYOMU -> if (rateLimitHits > 0) 2_600L to 3_600L else 1_500L to 2_100L
+            SiteType.NAROU -> 1_100L to 1_500L
+            SiteType.HAMELN -> 1_200L to 1_650L
+        }
+        return Random.nextLong(minMs, maxMs)
+    }
+
     fun cancelDownload() {
-        activeDownloadJob?.cancel()
-        activeDownloadJob = null
+        synchronized(queueLock) {
+            downloadQueue.clear()
+            activeDownloadNovelId = null
+            activeDownloadJob?.cancel()
+            activeDownloadJob = null
+        }
         _downloadProgress.value = null
     }
 
@@ -305,18 +525,46 @@ class NovelRepository(
         }
     }
 
-    suspend fun checkAllNovelsForUpdates(): UpdateCheckSummary = withContext(Dispatchers.IO) {
-        val novels = novelDao.getAllNovelsOnce()
+    suspend fun checkAllNovelsForUpdates(): UpdateCheckSummary =
+        checkNovelsForUpdates(
+            targetScope = UpdateCheckTargetScope.ALL,
+            autoDownloadNewEpisodes = false
+        )
+
+    suspend fun checkNovelsForUpdates(
+        targetScope: UpdateCheckTargetScope = UpdateCheckTargetScope.ALL,
+        autoDownloadNewEpisodes: Boolean = false
+    ): UpdateCheckSummary = withContext(Dispatchers.IO) {
+        val allNovels = novelDao.getAllNovelsOnce()
+        val novels = filterNovelsForUpdateCheck(allNovels, targetScope)
         var updatedCount = 0
         var totalNew = 0
         var failed = 0
+        val updatedList = mutableListOf<UpdatedNovelInfo>()
+
         for ((index, novel) in novels.withIndex()) {
             try {
                 val res = addOrRefreshNovelFromUrl(novel.url)
                 if (res.newEpisodesAdded > 0) {
                     updatedCount++
                     totalNew += res.newEpisodesAdded
+                    updatedList.add(
+                        UpdatedNovelInfo(
+                            novelId = res.novelId,
+                            title = res.title,
+                            newEpisodesAdded = res.newEpisodesAdded,
+                            totalEpisodes = res.episodeCount
+                        )
+                    )
+                    if (autoDownloadNewEpisodes) {
+                        downloadLatestMissingEpisodesSilently(
+                            novelId = res.novelId,
+                            maxEpisodes = res.newEpisodesAdded.coerceAtMost(10)
+                        )
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 failed++
             }
@@ -328,8 +576,49 @@ class NovelRepository(
             checkedCount = novels.size,
             updatedNovelsCount = updatedCount,
             totalNewEpisodes = totalNew,
-            failedCount = failed
+            failedCount = failed,
+            updatedNovels = updatedList
         )
+    }
+
+    private suspend fun downloadLatestMissingEpisodesSilently(
+        novelId: Long,
+        maxEpisodes: Int
+    ) {
+        if (maxEpisodes <= 0) return
+        val novel = novelDao.getNovelById(novelId) ?: return
+        val siteType = SiteType.fromId(novel.siteType)
+        val targets = novelDao.getEpisodesForNovelOnce(novelId)
+            .filter { !it.isDownloaded }
+            .takeLast(maxEpisodes)
+
+        for ((idx, episode) in targets.withIndex()) {
+            try {
+                val content = fetchEpisodeContentBySite(
+                    siteType = siteType,
+                    episodeUrl = episode.url,
+                    referer = novel.url
+                )
+                if (content.body.isNotBlank()) {
+                    novelDao.saveEpisodeContent(
+                        novelId = novelId,
+                        episodeNumber = episode.episodeNumber,
+                        preface = content.preface,
+                        body = content.body,
+                        afterword = content.afterword,
+                        downloadedAt = System.currentTimeMillis()
+                    )
+                    refreshNovelCounts(novelId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best-effort background prefetch; keep notification delivery intact
+            }
+            if (idx < targets.lastIndex) {
+                delay(1100L)
+            }
+        }
     }
 
     suspend fun toggleFavorite(novelId: Long, isFavorite: Boolean) {
@@ -345,7 +634,10 @@ class NovelRepository(
     }
 
     suspend fun deleteNovel(novelId: Long) {
-        if (_downloadProgress.value?.novelId == novelId) {
+        synchronized(queueLock) {
+            downloadQueue.remove(novelId)
+        }
+        if (_downloadProgress.value?.novelId == novelId || activeDownloadNovelId == novelId) {
             cancelDownload()
         }
         novelDao.deleteNovelById(novelId)
@@ -778,5 +1070,16 @@ class NovelRepository(
         val readCount = novelDao.countReadEpisodes(novelId)
         val downloadedCount = novelDao.countDownloadedEpisodes(novelId)
         novelDao.updateNovelCounts(novelId, total, readCount, downloadedCount)
+    }
+
+    companion object {
+        fun filterNovelsForUpdateCheck(
+            novels: List<NovelEntity>,
+            targetScope: UpdateCheckTargetScope
+        ): List<NovelEntity> = when (targetScope) {
+            UpdateCheckTargetScope.ALL -> novels
+            UpdateCheckTargetScope.ACTIVE_ONLY -> novels.filter { it.status != ReadingStatus.COMPLETED.id }
+            UpdateCheckTargetScope.FAVORITES_ONLY -> novels.filter { it.isFavorite }
+        }
     }
 }

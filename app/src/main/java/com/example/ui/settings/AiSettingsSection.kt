@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,6 +68,7 @@ sealed interface AiConnectionTestState {
 fun AiSettingsSection(
     savedSettings: AiApiSettings,
     testState: AiConnectionTestState,
+    onToggleFeatureEnabled: (Boolean) -> Unit,
     onSaveSettings: (AiApiSettings) -> Unit,
     onTestConnection: (AiApiSettings) -> Unit,
     onClearApiKey: () -> Unit,
@@ -94,6 +96,7 @@ fun AiSettingsSection(
 
     val selectedProvider = AiProvider.fromId(providerId)
     val draftSettings = AiApiSettings(
+        isFeatureEnabled = savedSettings.isFeatureEnabled,
         provider = selectedProvider,
         apiKey = apiKeyInput.trim(),
         modelName = modelInput.trim().ifBlank { selectedProvider.defaultModel },
@@ -117,12 +120,17 @@ fun AiSettingsSection(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (savedSettings.isFeatureEnabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
@@ -132,6 +140,39 @@ fun AiSettingsSection(
                     )
                 }
 
+                Switch(
+                    checked = savedSettings.isFeatureEnabled,
+                    onCheckedChange = onToggleFeatureEnabled,
+                    modifier = Modifier.testTag("settings_ai_enabled_switch")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (savedSettings.isFeatureEnabled) {
+                    stringResource(R.string.settings_ai_subtitle)
+                } else {
+                    stringResource(R.string.settings_ai_disabled_subtitle)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (!savedSettings.isFeatureEnabled) {
+                return@Column
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "AIサービス",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = if (savedSettings.isConfigured) {
@@ -141,7 +182,7 @@ fun AiSettingsSection(
                     }
                 ) {
                     Text(
-                        text = if (savedSettings.isConfigured) "登録済み" else "未設定",
+                        text = if (savedSettings.isConfigured) "APIキー登録済み" else "APIキー未設定",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = if (savedSettings.isConfigured) {
@@ -153,20 +194,6 @@ fun AiSettingsSection(
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = stringResource(R.string.settings_ai_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "AIサービス",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

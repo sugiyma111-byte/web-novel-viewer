@@ -354,6 +354,7 @@ fun LibraryScreen(
                         progress = progress,
                         onCancel = viewModel::cancelDownload,
                         onDismissError = viewModel::clearDownloadError,
+                        onRetry = { viewModel.retryDownload(progress.novelId) },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                 }
@@ -446,8 +447,9 @@ fun LibraryScreen(
                                 folderName = novel.folderId?.let { folderNameById[it] },
                                 onClick = { onOpenNovelDetail(novel.id) },
                                 onContinueReading = {
+                                    val maxEp = novel.totalEpisodes.coerceAtLeast(1)
                                     val targetEp = if (novel.lastReadEpisodeNumber > 0) {
-                                        novel.lastReadEpisodeNumber
+                                        novel.lastReadEpisodeNumber.coerceIn(1, maxEp)
                                     } else {
                                         1
                                     }
@@ -703,9 +705,7 @@ private fun BunkoNovelCard(
                     Spacer(modifier = Modifier.weight(1f))
                     IconButton(
                         onClick = onMoveToFolder,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("novel_folder_button_${novel.id}")
+                        modifier = Modifier.testTag("novel_folder_button_${novel.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DriveFileMove,
@@ -715,14 +715,12 @@ private fun BunkoNovelCard(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     IconButton(
                         onClick = onToggleFavorite,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("novel_favorite_button_${novel.id}")
+                        modifier = Modifier.testTag("novel_favorite_button_${novel.id}")
                     ) {
                         Icon(
                             imageVector = if (novel.isFavorite) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,

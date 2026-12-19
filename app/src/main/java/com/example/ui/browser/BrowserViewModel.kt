@@ -8,8 +8,10 @@ import com.example.data.network.NovelUrlMatch
 import com.example.data.network.NovelUrlParser
 import com.example.data.repository.NovelRepository
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -26,51 +28,55 @@ class BrowserViewModel(
     private val repository: NovelRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(BrowserUiState())
-    val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
+    private val _localState = MutableStateFlow(BrowserUiState())
+
+    val uiState: StateFlow<BrowserUiState> = combine(
+        _localState,
+        repository.allNovels
+    ) { local, novels ->
+        val match = local.detectedMatch
+        val liveSavedId = if (match != null) {
+            novels.firstOrNull {
+                it.siteType == match.siteType.id && it.siteWorkId == match.workId
+            }?.id
+        } else {
+            null
+        }
+        local.copy(existingSavedNovelId = liveSavedId)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = BrowserUiState()
+    )
 
     fun onPageUrlChanged(url: String, title: String? = null) {
         val match = NovelUrlParser.parse(url)
-        _uiState.update { state ->
+        _localState.update { state ->
             state.copy(
                 currentUrl = url,
                 pageTitle = title?.ifBlank { state.pageTitle } ?: state.pageTitle,
-                detectedMatch = match,
-                existingSavedNovelId = if (match == null) null else state.existingSavedNovelId
+                detectedMatch = match
             )
-        }
-        if (match != null) {
-            viewModelScope.launch {
-                val saved = repository.findNovelByUrl(match.canonicalWorkUrl)
-                _uiState.update { state ->
-                    if (state.detectedMatch?.canonicalWorkUrl == match.canonicalWorkUrl) {
-                        state.copy(existingSavedNovelId = saved?.id)
-                    } else {
-                        state
-                    }
-                }
-            }
         }
     }
 
     fun saveCurrentDetectedNovel(onSaved: (Long) -> Unit) {
-        val match = _uiState.value.detectedMatch ?: return
-        if (_uiState.value.isSaving) return
+        val match = _localState.value.detectedMatch ?: return
+        if (_localState.value.isSaving) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true) }
+            _localState.update { it.copy(isSaving = true) }
             try {
                 val res = repository.addOrRefreshNovelFromUrl(match.canonicalWorkUrl)
                 repository.startDownloadMissingEpisodes(res.novelId)
-                _uiState.update {
+                _localState.update {
                     it.copy(
                         isSaving = false,
-                        existingSavedNovelId = res.novelId,
                         snackbarMessage = "「${res.title}」を本棚に保存し、本文の取得を開始しました。"
                     )
                 }
                 onSaved(res.novelId)
             } catch (e: Exception) {
-                _uiState.update {
+                _localState.update {
                     it.copy(
                         isSaving = false,
                         snackbarMessage = e.message ?: "作品の保存に失敗しました。"
@@ -81,7 +87,7 @@ class BrowserViewModel(
     }
 
     fun consumeSnackbar() {
-        _uiState.update { it.copy(snackbarMessage = null) }
+        _localState.update { it.copy(snackbarMessage = null) }
     }
 
     companion object {

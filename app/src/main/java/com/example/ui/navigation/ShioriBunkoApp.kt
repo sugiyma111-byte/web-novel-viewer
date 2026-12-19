@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -42,6 +43,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.ai.AiApiSettings
 import com.example.di.AppContainer
 import com.example.ui.browser.BrowserScreen
 import com.example.ui.browser.BrowserViewModel
@@ -75,22 +77,45 @@ private data class TopLevelTab(
     val unselectedIcon: ImageVector
 )
 
-private val topLevelTabs = listOf(
+private val baseTopLevelTabs = listOf(
     TopLevelTab(Routes.LIBRARY, "本棚", Icons.Rounded.AutoStories, Icons.Outlined.AutoStories),
-    TopLevelTab(Routes.RECOMMEND, "おすすめ", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
     TopLevelTab(Routes.BROWSER, "探す", Icons.Rounded.Explore, Icons.Outlined.Explore),
     TopLevelTab(Routes.SETTINGS, "設定", Icons.Rounded.Settings, Icons.Outlined.Settings)
+)
+
+private val recommendTopLevelTab = TopLevelTab(
+    Routes.RECOMMEND,
+    "おすすめ",
+    Icons.Rounded.AutoAwesome,
+    Icons.Outlined.AutoAwesome
 )
 
 @Composable
 fun ShioriBunkoApp(
     container: AppContainer,
     sharedText: String?,
-    onSharedTextConsumed: () -> Unit
+    onSharedTextConsumed: () -> Unit,
+    notificationTargetNovelId: Long? = null,
+    openLibraryFromNotification: Boolean = false,
+    onNotificationTargetConsumed: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+
+    val aiSettings by container.aiSettingsRepository.settingsFlow
+        .collectAsStateWithLifecycle(initialValue = AiApiSettings())
+    val isAiFeatureEnabled = aiSettings.isFeatureEnabled
+    val visibleTopLevelTabs = if (isAiFeatureEnabled) {
+        listOf(
+            baseTopLevelTabs[0],
+            recommendTopLevelTab,
+            baseTopLevelTabs[1],
+            baseTopLevelTabs[2]
+        )
+    } else {
+        baseTopLevelTabs
+    }
 
     val libraryViewModel: LibraryViewModel = viewModel(
         factory = LibraryViewModel.factory(container.novelRepository)
@@ -109,13 +134,27 @@ fun ShioriBunkoApp(
             novelRepository = container.novelRepository,
             preferencesRepository = container.preferencesRepository,
             aiSettingsRepository = container.aiSettingsRepository,
-            recommendationRepository = container.recommendationRepository
+            recommendationRepository = container.recommendationRepository,
+            updateNotificationSettingsRepository = container.updateNotificationSettingsRepository,
+            onSyncUpdateSchedule = container::syncUpdateCheckSchedule,
+            onShowUpdatesNotification = container::showUpdatesNotification
         )
     )
 
     var browserTargetUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var browserNavTrigger by rememberSaveable { mutableIntStateOf(0) }
     var focusAiSettingsToken by rememberSaveable { mutableIntStateOf(0) }
+
+    // If AI feature is turned off while on the Recommend route, return safely to Library
+    LaunchedEffect(isAiFeatureEnabled, currentRoute) {
+        if (!isAiFeatureEnabled && currentRoute == Routes.RECOMMEND) {
+            navController.navigate(Routes.LIBRARY) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
 
     LaunchedEffect(sharedText) {
         if (!sharedText.isNullOrBlank()) {
@@ -129,8 +168,24 @@ fun ShioriBunkoApp(
         }
     }
 
+    LaunchedEffect(notificationTargetNovelId, openLibraryFromNotification) {
+        if (notificationTargetNovelId != null && notificationTargetNovelId > 0L) {
+            onNotificationTargetConsumed()
+            navController.navigate(Routes.detail(notificationTargetNovelId)) {
+                launchSingleTop = true
+            }
+        } else if (openLibraryFromNotification) {
+            onNotificationTargetConsumed()
+            navController.navigate(Routes.LIBRARY) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
     val showTopLevelNavigation = currentRoute == Routes.LIBRARY ||
-        currentRoute == Routes.RECOMMEND ||
+        (isAiFeatureEnabled && currentRoute == Routes.RECOMMEND) ||
         currentRoute == Routes.BROWSER ||
         currentRoute == Routes.SETTINGS
 
@@ -164,7 +219,7 @@ fun ShioriBunkoApp(
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface
                     ) {
-                        topLevelTabs.forEach { tab ->
+                        visibleTopLevelTabs.forEach { tab ->
                             val selected = currentRoute == tab.route
                             NavigationRailItem(
                                 selected = selected,
@@ -207,7 +262,7 @@ fun ShioriBunkoApp(
                             containerColor = MaterialTheme.colorScheme.surface,
                             tonalElevation = 2.dp
                         ) {
-                            topLevelTabs.forEach { tab ->
+                            visibleTopLevelTabs.forEach { tab ->
                                 val selected = currentRoute == tab.route
                                 NavigationBarItem(
                                     selected = selected,

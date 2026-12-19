@@ -182,9 +182,7 @@ fun BrowserScreen(
                         IconButton(
                             onClick = { webViewRef?.goBack() },
                             enabled = canGoBack,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("browser_back_button")
+                            modifier = Modifier.testTag("browser_back_button")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -195,9 +193,7 @@ fun BrowserScreen(
                         IconButton(
                             onClick = { webViewRef?.goForward() },
                             enabled = canGoForward,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("browser_forward_button")
+                            modifier = Modifier.testTag("browser_forward_button")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
@@ -233,9 +229,7 @@ fun BrowserScreen(
                                     webViewRef?.reload()
                                 }
                             },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("browser_reload_button")
+                            modifier = Modifier.testTag("browser_reload_button")
                         ) {
                             Icon(
                                 imageVector = if (pageProgress < 100) Icons.Rounded.Close else Icons.Rounded.Refresh,

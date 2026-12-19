@@ -96,9 +96,11 @@ fun DownloadProgressBanner(
     progress: DownloadProgress,
     onCancel: () -> Unit,
     onDismissError: () -> Unit,
+    onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val hasError = progress.errorMessage != null
+    val isPartial = hasError && progress.completedCount > 0 && progress.skippedCount > 0
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -126,8 +128,17 @@ fun DownloadProgressBanner(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    val queueSuffix = if (!hasError && progress.queuedNovelsCount > 0) {
+                        "・待機${progress.queuedNovelsCount}作品"
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = if (hasError) "保存を中断しました" else "オフライン保存中（${progress.completedCount}/${progress.totalTargetCount}話）",
+                        text = when {
+                            isPartial -> "一部エピソードの保存が完了しました（${progress.completedCount}/${progress.totalTargetCount}話）"
+                            hasError -> "保存を中断しました（${progress.completedCount}/${progress.totalTargetCount}話）"
+                            else -> "オフライン保存中（${progress.completedCount}/${progress.totalTargetCount}話$queueSuffix）"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = if (hasError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
                     )
@@ -135,11 +146,19 @@ fun DownloadProgressBanner(
                         text = progress.errorMessage ?: progress.currentEpisodeTitle.ifBlank { progress.novelTitle },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (hasError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (hasError) {
+                    if (onRetry != null) {
+                        TextButton(
+                            onClick = onRetry,
+                            modifier = Modifier.testTag("retry_download_button")
+                        ) {
+                            Text("再開")
+                        }
+                    }
                     IconButton(
                         onClick = onDismissError,
                         modifier = Modifier.testTag("dismiss_download_error_button")
@@ -161,7 +180,8 @@ fun DownloadProgressBanner(
             }
             if (!hasError && progress.totalTargetCount > 0) {
                 Spacer(modifier = Modifier.height(8.dp))
-                val fraction = (progress.completedCount.toFloat() / progress.totalTargetCount.toFloat())
+                val processedCount = progress.completedCount + progress.skippedCount
+                val fraction = (processedCount.toFloat() / progress.totalTargetCount.toFloat())
                     .coerceIn(0f, 1f)
                 LinearProgressIndicator(
                     progress = { fraction },

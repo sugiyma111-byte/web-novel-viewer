@@ -69,7 +69,12 @@
 
     <!-- Settings -->
     <string name="settings_title">設定</string>
-    <string name="settings_ai_title">AIおすすめ連携（API設定）</string>
+    <string name="settings_notification_title">新着・更新の自動通知</string>
+    <string name="settings_notification_subtitle">バックグラウンドで定期的に目次を確認し、新しい話が公開されたら通知します。</string>
+    <string name="notification_channel_updates_name">新着エピソード通知</string>
+    <string name="notification_channel_updates_description">本棚に登録したWeb小説に新しい話が追加されたときの通知</string>
+    <string name="settings_ai_title">AIおすすめ機能</string>
+    <string name="settings_ai_disabled_subtitle">初期設定はオフ（標準の3タブ構成）です。オンにすると下部メニューに「おすすめ」タブが追加され、ご自身のAPIキーでおすすめ提案が使えます。</string>
     <string name="settings_ai_subtitle">ご自身の Gemini API または OpenAI互換API キーを登録すると、本棚の傾向からおすすめのWeb小説を提案できます。</string>
     <string name="settings_theme_title">紙面テーマ</string>
     <string name="settings_theme_kinari">生成り（文庫紙）</string>

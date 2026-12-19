@@ -282,6 +282,11 @@ class LibraryViewModel(
         repository.cancelDownload()
     }
 
+    fun retryDownload(novelId: Long) {
+        repository.clearDownloadError()
+        repository.startDownloadMissingEpisodes(novelId)
+    }
+
     fun clearDownloadError() {
         repository.clearDownloadError()
     }

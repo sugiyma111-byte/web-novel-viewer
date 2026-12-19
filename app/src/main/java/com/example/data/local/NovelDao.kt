@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -57,6 +58,17 @@ interface NovelDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEpisodes(episodes: List<EpisodeEntity>)
+
+    @Query("DELETE FROM episodes WHERE novelId = :novelId")
+    suspend fun deleteEpisodesForNovel(novelId: Long)
+
+    @Transaction
+    suspend fun replaceEpisodesForNovel(novelId: Long, episodes: List<EpisodeEntity>) {
+        deleteEpisodesForNovel(novelId)
+        if (episodes.isNotEmpty()) {
+            insertEpisodes(episodes)
+        }
+    }
 
     @Update
     suspend fun updateEpisode(episode: EpisodeEntity)

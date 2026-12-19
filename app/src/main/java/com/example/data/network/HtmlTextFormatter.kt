@@ -15,8 +15,11 @@ object HtmlTextFormatter {
 
     fun extractFormattedText(container: Element?): String {
         if (container == null) return ""
-        val paragraphs = container.select("p")
-        if (paragraphs.isNotEmpty()) {
+        val paragraphs = container.select("p").filter { p ->
+            // Skip nested <p> elements so their text is not emitted twice
+            p.parents().none { parent -> parent != container && parent.tagName().equals("p", ignoreCase = true) }
+        }
+        if (paragraphs.isNotEmpty() && !hasMeaningfulTextOutsideParagraphs(container)) {
             val lines = paragraphs.map { p ->
                 val sb = StringBuilder()
                 appendNodeText(p, sb)
@@ -31,6 +34,12 @@ object HtmlTextFormatter {
             .replace("\r", "\n")
             .replace(multiBlankLines, "\n\n")
             .trim()
+    }
+
+    private fun hasMeaningfulTextOutsideParagraphs(container: Element): Boolean {
+        val clone = container.clone()
+        clone.select("p, script, style, noscript").remove()
+        return clone.text().any { !it.isWhitespace() && it != '\u3000' }
     }
 
     private fun appendNodeText(node: Node, sb: StringBuilder) {
