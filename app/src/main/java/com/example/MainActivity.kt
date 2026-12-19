@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.data.notification.DownloadNotificationHelper
 import com.example.data.notification.UpdateNotificationHelper
 import com.example.data.notification.UpdateNotificationSettings
 import com.example.data.preferences.ReaderPreferences
@@ -33,6 +34,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         appContainer = AppContainer.getInstance(applicationContext)
         UpdateNotificationHelper.ensureChannel(applicationContext)
+        DownloadNotificationHelper.ensureChannel(applicationContext)
 
         lifecycleScope.launch {
             val notifySettings = appContainer.updateNotificationSettingsRepository.getCurrentSettings()

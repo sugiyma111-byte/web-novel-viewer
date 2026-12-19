@@ -5,6 +5,8 @@ import com.example.data.ai.AiLlmClient
 import com.example.data.ai.AiSettingsRepository
 import com.example.data.ai.NarouOfficialApiClient
 import com.example.data.ai.RecommendationRepository
+import com.example.data.download.NovelDownloadScheduler
+import com.example.data.download.WorkManagerNovelDownloadScheduler
 import com.example.data.local.AppDatabase
 import com.example.data.network.NovelHttpClient
 import com.example.data.notification.UpdateCheckScheduler
@@ -22,8 +24,12 @@ class AppContainer(context: Context) {
     private val aiLlmClient: AiLlmClient by lazy { AiLlmClient() }
     private val narouOfficialApiClient: NarouOfficialApiClient by lazy { NarouOfficialApiClient() }
 
+    val downloadScheduler: NovelDownloadScheduler by lazy {
+        WorkManagerNovelDownloadScheduler(appContext)
+    }
+
     val novelRepository: NovelRepository by lazy {
-        NovelRepository(database.novelDao(), httpClient)
+        NovelRepository(database.novelDao(), httpClient, downloadScheduler)
     }
 
     val preferencesRepository: ReaderPreferencesRepository by lazy {

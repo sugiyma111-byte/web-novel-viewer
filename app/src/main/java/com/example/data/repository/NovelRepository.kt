@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.download.NovelDownloadScheduler
 import com.example.data.local.EpisodeEntity
 import com.example.data.local.FolderEntity
 import com.example.data.local.NovelDao
@@ -79,7 +80,8 @@ data class BackupRestoreSummary(
 
 class NovelRepository(
     private val novelDao: NovelDao,
-    private val httpClient: NovelHttpClient
+    private val httpClient: NovelHttpClient,
+    private val downloadScheduler: NovelDownloadScheduler? = null
 ) {
     private val narouParser = NarouParser(httpClient)
     private val hamelnParser = HamelnParser(httpClient)
@@ -104,6 +106,16 @@ class NovelRepository(
 
     fun observeEpisode(novelId: Long, episodeNumber: Int): Flow<EpisodeEntity?> =
         novelDao.observeEpisode(novelId, episodeNumber)
+
+    suspend fun getNovelOnce(novelId: Long): NovelEntity? =
+        withContext(Dispatchers.IO) {
+            novelDao.getNovelById(novelId)
+        }
+
+    suspend fun countMissingEpisodes(novelId: Long): Int =
+        withContext(Dispatchers.IO) {
+            novelDao.getEpisodesForNovelOnce(novelId).count { !it.isDownloaded }
+        }
 
     suspend fun getEpisodeOnce(novelId: Long, episodeNumber: Int): EpisodeEntity? =
         withContext(Dispatchers.IO) {
@@ -259,6 +271,32 @@ class NovelRepository(
         }
 
     fun startDownloadMissingEpisodes(novelId: Long) {
+        val scheduler = downloadScheduler
+        if (scheduler != null && scheduler.enqueueDownload(novelId)) {
+            downloadScope.launch {
+                val novel = novelDao.getNovelById(novelId) ?: return@launch
+                val missingCount = novelDao.getEpisodesForNovelOnce(novelId).count { !it.isDownloaded }
+                if (missingCount <= 0) return@launch
+                val current = _downloadProgress.value
+                if (current == null || current.errorMessage != null) {
+                    _downloadProgress.value = DownloadProgress(
+                        novelId = novelId,
+                        novelTitle = novel.title,
+                        completedCount = 0,
+                        totalTargetCount = missingCount,
+                        currentEpisodeTitle = "バックグラウンド保存を準備中…",
+                        queuedNovelsCount = scheduler.getQueuedNovelsCount()
+                    )
+                } else if (current.novelId != novelId) {
+                    _downloadProgress.value = current.copy(
+                        queuedNovelsCount = scheduler.getQueuedNovelsCount().coerceAtLeast(1)
+                    )
+                }
+            }
+            return
+        }
+
+        // Fallback in-process sequential queue (used in unit tests without WorkManager)
         synchronized(queueLock) {
             if (activeDownloadJob?.isActive == true) {
                 if (activeDownloadNovelId == novelId || downloadQueue.contains(novelId)) {
@@ -312,7 +350,9 @@ class NovelRepository(
     internal suspend fun downloadMissingEpisodesForSingleNovel(
         novelId: Long,
         initialQueuedCount: Int = 0,
-        delayProvider: suspend (Long) -> Unit = { delay(it) }
+        queuedCountProvider: () -> Int = { synchronized(queueLock) { downloadQueue.size } },
+        delayProvider: suspend (Long) -> Unit = { delay(it) },
+        onProgressUpdate: (suspend (DownloadProgress) -> Unit)? = null
     ): Boolean {
         val novel = novelDao.getNovelById(novelId) ?: return false
         val siteType = SiteType.fromId(novel.siteType)
@@ -329,17 +369,24 @@ class NovelRepository(
         var rateLimitHits = 0
         var lastSkipReason: String? = null
 
+        suspend fun publishProgress(progress: DownloadProgress) {
+            _downloadProgress.value = progress
+            onProgressUpdate?.invoke(progress)
+        }
+
         try {
             for ((index, episode) in missing.withIndex()) {
-                val queuedNow = synchronized(queueLock) { downloadQueue.size }
-                _downloadProgress.value = DownloadProgress(
-                    novelId = novelId,
-                    novelTitle = novel.title,
-                    completedCount = completed,
-                    totalTargetCount = total,
-                    currentEpisodeTitle = episode.title,
-                    skippedCount = skipped,
-                    queuedNovelsCount = maxOf(queuedNow, initialQueuedCount.coerceAtMost(queuedNow))
+                val queuedNow = queuedCountProvider()
+                publishProgress(
+                    DownloadProgress(
+                        novelId = novelId,
+                        novelTitle = novel.title,
+                        completedCount = completed,
+                        totalTargetCount = total,
+                        currentEpisodeTitle = episode.title,
+                        skippedCount = skipped,
+                        queuedNovelsCount = maxOf(queuedNow, initialQueuedCount.coerceAtMost(queuedNow))
+                    )
                 )
 
                 var fetchedContent: ParsedEpisodeContent? = null
@@ -365,14 +412,16 @@ class NovelRepository(
                         if (e.statusCode == 429 && outerAttempt == 0) {
                             rateLimitHits++
                             val cooldownMs = (e.retryAfterMs ?: 12_000L).coerceIn(8_000L, 45_000L)
-                            _downloadProgress.value = DownloadProgress(
-                                novelId = novelId,
-                                novelTitle = novel.title,
-                                completedCount = completed,
-                                totalTargetCount = total,
-                                currentEpisodeTitle = "アクセス制限を回避するため待機中…（${episode.title}）",
-                                skippedCount = skipped,
-                                queuedNovelsCount = synchronized(queueLock) { downloadQueue.size }
+                            publishProgress(
+                                DownloadProgress(
+                                    novelId = novelId,
+                                    novelTitle = novel.title,
+                                    completedCount = completed,
+                                    totalTargetCount = total,
+                                    currentEpisodeTitle = "アクセス制限を回避するため待機中…（${episode.title}）",
+                                    skippedCount = skipped,
+                                    queuedNovelsCount = queuedCountProvider()
+                                )
                             )
                             delayProvider(cooldownMs)
                             continue
@@ -401,6 +450,17 @@ class NovelRepository(
                         completed++
                         consecutiveNetworkErrors = 0
                         refreshNovelCounts(novelId)
+                        publishProgress(
+                            DownloadProgress(
+                                novelId = novelId,
+                                novelTitle = novel.title,
+                                completedCount = completed,
+                                totalTargetCount = total,
+                                currentEpisodeTitle = episode.title,
+                                skippedCount = skipped,
+                                queuedNovelsCount = queuedCountProvider()
+                            )
+                        )
                     }
 
                     episodeError is EpisodeUnavailableException -> {
@@ -416,14 +476,16 @@ class NovelRepository(
                     }
 
                     episodeError is NovelHttpException && episodeError.statusCode == 403 -> {
-                        _downloadProgress.value = DownloadProgress(
-                            novelId = novelId,
-                            novelTitle = novel.title,
-                            completedCount = completed,
-                            totalTargetCount = total,
-                            skippedCount = skipped,
-                            queuedNovelsCount = synchronized(queueLock) { downloadQueue.size },
-                            errorMessage = episodeError.message
+                        publishProgress(
+                            DownloadProgress(
+                                novelId = novelId,
+                                novelTitle = novel.title,
+                                completedCount = completed,
+                                totalTargetCount = total,
+                                skippedCount = skipped,
+                                queuedNovelsCount = queuedCountProvider(),
+                                errorMessage = episodeError.message
+                            )
                         )
                         return true
                     }
@@ -434,14 +496,16 @@ class NovelRepository(
                         lastSkipReason = episodeError.message ?: "通信エラー"
                         if (consecutiveNetworkErrors >= 3) {
                             val progressNote = if (completed > 0) "${completed}話まで保存済み。" else ""
-                            _downloadProgress.value = DownloadProgress(
-                                novelId = novelId,
-                                novelTitle = novel.title,
-                                completedCount = completed,
-                                totalTargetCount = total,
-                                skippedCount = skipped,
-                                queuedNovelsCount = synchronized(queueLock) { downloadQueue.size },
-                                errorMessage = "${progressNote}${lastSkipReason}"
+                            publishProgress(
+                                DownloadProgress(
+                                    novelId = novelId,
+                                    novelTitle = novel.title,
+                                    completedCount = completed,
+                                    totalTargetCount = total,
+                                    skippedCount = skipped,
+                                    queuedNovelsCount = queuedCountProvider(),
+                                    errorMessage = "${progressNote}${lastSkipReason}"
+                                )
                             )
                             return true
                         }
@@ -469,14 +533,16 @@ class NovelRepository(
                 } else {
                     "${skipped}話の本文を取得できませんでした$reasonSuffix"
                 }
-                _downloadProgress.value = DownloadProgress(
-                    novelId = novelId,
-                    novelTitle = novel.title,
-                    completedCount = completed,
-                    totalTargetCount = total,
-                    skippedCount = skipped,
-                    queuedNovelsCount = synchronized(queueLock) { downloadQueue.size },
-                    errorMessage = summaryMsg
+                publishProgress(
+                    DownloadProgress(
+                        novelId = novelId,
+                        novelTitle = novel.title,
+                        completedCount = completed,
+                        totalTargetCount = total,
+                        skippedCount = skipped,
+                        queuedNovelsCount = queuedCountProvider(),
+                        errorMessage = summaryMsg
+                    )
                 )
                 return true
             }
@@ -487,14 +553,16 @@ class NovelRepository(
             _downloadProgress.value = null
             throw e
         } catch (e: Exception) {
-            _downloadProgress.value = DownloadProgress(
-                novelId = novelId,
-                novelTitle = novel.title,
-                completedCount = completed,
-                totalTargetCount = total,
-                skippedCount = skipped,
-                queuedNovelsCount = synchronized(queueLock) { downloadQueue.size },
-                errorMessage = e.message ?: "ダウンロード中にエラーが発生しました。"
+            publishProgress(
+                DownloadProgress(
+                    novelId = novelId,
+                    novelTitle = novel.title,
+                    completedCount = completed,
+                    totalTargetCount = total,
+                    skippedCount = skipped,
+                    queuedNovelsCount = queuedCountProvider(),
+                    errorMessage = e.message ?: "ダウンロード中にエラーが発生しました。"
+                )
             )
             return true
         }
@@ -510,6 +578,7 @@ class NovelRepository(
     }
 
     fun cancelDownload() {
+        downloadScheduler?.cancelAllDownloads()
         synchronized(queueLock) {
             downloadQueue.clear()
             activeDownloadNovelId = null
@@ -517,6 +586,13 @@ class NovelRepository(
             activeDownloadJob = null
         }
         _downloadProgress.value = null
+    }
+
+    fun clearProgressIfActiveFor(novelId: Long) {
+        val current = _downloadProgress.value
+        if (current != null && current.novelId == novelId && current.errorMessage == null) {
+            _downloadProgress.value = null
+        }
     }
 
     fun clearDownloadError() {
@@ -634,11 +710,14 @@ class NovelRepository(
     }
 
     suspend fun deleteNovel(novelId: Long) {
+        downloadScheduler?.cancelDownloadForNovel(novelId)
         synchronized(queueLock) {
             downloadQueue.remove(novelId)
         }
-        if (_downloadProgress.value?.novelId == novelId || activeDownloadNovelId == novelId) {
+        if (activeDownloadNovelId == novelId) {
             cancelDownload()
+        } else if (_downloadProgress.value?.novelId == novelId) {
+            _downloadProgress.value = null
         }
         novelDao.deleteNovelById(novelId)
     }
